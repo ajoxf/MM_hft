@@ -108,6 +108,11 @@ risk:
   max_clock_offset_ms: 1000
   # Clock offset (ms) that raises a warning before it becomes a block.
   warn_clock_offset_ms: 250
+  # Per-pair auto-drop. A pair whose 5 s adverse selection eats more than this multiple of its
+  # spread income, measured over at least auto_drop_min_fills maker fills, is switched off until
+  # an operator resumes it. Stops one toxic pair bleeding until the daily loss limit.
+  auto_drop_min_fills: 40
+  auto_drop_markout_ratio: 1.0
 
 portfolio:
   # Max beta-weighted net alt delta across all pairs, as a fraction of capital. Alts crash together:

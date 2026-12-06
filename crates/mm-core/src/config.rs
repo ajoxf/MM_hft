@@ -178,6 +178,10 @@ pub struct RiskCfg {
     pub max_ack_ms: u64,
     pub max_clock_offset_ms: u64,
     pub warn_clock_offset_ms: u64,
+    /// Per-pair auto-drop: after this many maker fills since the pair was (re)enabled…
+    pub auto_drop_min_fills: u32,
+    /// …drop it when 5 s adverse selection exceeds this multiple of its spread income.
+    pub auto_drop_markout_ratio: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -503,6 +507,13 @@ impl Config {
         }
         if r.max_clock_offset_ms > 1000 || r.warn_clock_offset_ms > r.max_clock_offset_ms {
             errs.push("risk clock offsets: need warn ≤ max ≤ 1000 ms".into());
+        }
+        if r.auto_drop_min_fills == 0
+            || !(r.auto_drop_markout_ratio > 0.0 && r.auto_drop_markout_ratio <= 3.0)
+        {
+            errs.push(
+                "risk.auto_drop_min_fills must be > 0 and auto_drop_markout_ratio in (0, 3]".into(),
+            );
         }
         if self.hedging.passive_at_frac >= self.hedging.aggressive_at_frac {
             errs.push("hedging.passive_at_frac must be below aggressive_at_frac".into());

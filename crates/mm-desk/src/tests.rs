@@ -279,3 +279,37 @@ fn reconcile_halts_only_on_a_confirmed_mismatch() {
     h.desk.reconcile(&st, h.now);
     assert_eq!(h.desk.snapshot(h.now).desk_state, "HALTED");
 }
+
+#[test]
+fn toxic_pair_is_auto_dropped_and_resume_starts_a_fresh_window() {
+    let mut c = cfg();
+    // The synthetic market has 20% informed flow; a very low tolerance must trip.
+    c.risk.auto_drop_min_fills = 5;
+    c.risk.auto_drop_markout_ratio = 0.01;
+    let mut h = Harness::new(c);
+    h.run(600);
+    let s = h.desk.snapshot(h.now);
+    let dropped: Vec<_> = s
+        .pairs
+        .iter()
+        .filter(|p| p.note.contains("auto-dropped"))
+        .map(|p| p.inst.clone())
+        .collect();
+    assert!(!dropped.is_empty(), "nothing dropped");
+    assert!(s.events.iter().any(|e| e.source == "toxicity_auto_drop"));
+    let inst = dropped[0].clone();
+    let p = h
+        .desk
+        .pairs
+        .iter()
+        .position(|p| p.inst.id.symbol.as_str() == inst)
+        .unwrap();
+    // Dropped pair has no resting quotes.
+    let row = s.pairs.iter().find(|r| r.inst == inst).unwrap();
+    assert!(row.our_bid.is_none() && row.our_ask.is_none());
+    h.desk
+        .command(Command::ResumePair(inst.clone()), h.now)
+        .unwrap();
+    assert!(!h.desk.pairs[p].auto_dropped);
+    assert_eq!(h.desk.pairs[p].tox_base.0, h.desk.pairs[p].maker_fills);
+}

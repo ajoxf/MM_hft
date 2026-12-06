@@ -372,6 +372,7 @@ impl Desk {
         match fill.liquidity {
             Liquidity::Maker => {
                 ps.maker_edge_usd += edge_usd;
+                ps.maker_fills += 1;
                 ps.maker_fees += fill.fee;
                 self.stats.maker_fills += 1;
                 self.stats.maker_volume_usd += notional;
@@ -594,6 +595,9 @@ impl Desk {
         }
         if ps.operator_paused {
             return Some("paused by operator");
+        }
+        if ps.auto_dropped {
+            return Some("auto-dropped: adverse selection above spread income");
         }
         if ps.disabled_until.is_some() {
             return Some("pair daily loss limit: disabled until 00:00 UTC");
@@ -877,7 +881,7 @@ impl Desk {
             is_alt: !ps.is_hedge,
             clock_offset_ms: self.clock_offset_ms,
             desk_halted: self.state.halted() || matches!(self.state, DeskState::QuotingOff),
-            pair_disabled: ps.operator_paused || ps.disabled_until.is_some(),
+            pair_disabled: ps.operator_paused || ps.auto_dropped || ps.disabled_until.is_some(),
             venue_paused: now < self.venue_paused_until || !self.trading_link_up,
         }
     }
@@ -1240,6 +1244,42 @@ impl Desk {
                 );
             }
         }
+        // Toxicity auto-drop (per pair, since it was last enabled).
+        let h = self.markouts.headline();
+        for p in 0..self.pairs.len() {
+            let ps = &self.pairs[p];
+            if ps.is_hedge || ps.auto_dropped {
+                continue;
+            }
+            let (f0, e0, m0) = ps.tox_base;
+            let fills = ps.maker_fills.saturating_sub(f0);
+            if fills < r.auto_drop_min_fills {
+                continue;
+            }
+            let mk = self
+                .markouts
+                .per_pair
+                .get(p)
+                .map(|s| s.usd[h])
+                .unwrap_or(0.0)
+                - m0;
+            let edge = ps.maker_edge_usd - e0;
+            let loss = (-mk).max(0.0);
+            if loss > r.auto_drop_markout_ratio * edge.max(0.0) {
+                let sym = ps.inst.id.symbol.as_str().to_owned();
+                self.pairs[p].auto_dropped = true;
+                self.risk(
+                    now,
+                    Severity::Warn,
+                    "toxicity_auto_drop",
+                    &sym,
+                    format!(
+                        "{sym}: 5 s adverse selection ${loss:.2} vs spread income ${edge:.2} over {fills} fills"
+                    ),
+                    "pair switched off; review, then resume it from the dashboard",
+                );
+            }
+        }
         // Ack timeouts.
         let max_ack = Nanos(r.max_ack_ms as i64 * 1_000_000);
         let n = self.oms.take_ack_timeouts(now, max_ack);
@@ -1417,6 +1457,19 @@ impl Desk {
             Command::ResumePair(s) => {
                 let p = self.find(&s)?;
                 self.pairs[p].operator_paused = false;
+                if self.pairs[p].auto_dropped {
+                    // Start a fresh measurement window from here.
+                    let h = self.markouts.headline();
+                    let mk = self
+                        .markouts
+                        .per_pair
+                        .get(p)
+                        .map(|s| s.usd[h])
+                        .unwrap_or(0.0);
+                    let ps = &mut self.pairs[p];
+                    ps.auto_dropped = false;
+                    ps.tox_base = (ps.maker_fills, ps.maker_edge_usd, mk);
+                }
                 self.log(now, Severity::Info, "operator", &format!("resumed {s}"));
                 Ok(format!("resumed {s}"))
             }

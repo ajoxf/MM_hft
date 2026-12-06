@@ -24,6 +24,11 @@ pub struct PairState {
     pub operator_paused: bool,
     /// Daily-loss disable, until the next 00:00 UTC.
     pub disabled_until: Option<Nanos>,
+    /// Switched off by the toxicity auto-drop; cleared by an operator resume.
+    pub auto_dropped: bool,
+    /// Maker fills / maker edge (USD) / 5 s markout (USD) at the last (re)enable.
+    pub tox_base: (u32, f64, f64),
+    pub maker_fills: u32,
     pub flatten: bool,
     pub stale_pulled: bool,
     pub quote: QuoteSet,
@@ -78,6 +83,9 @@ impl PairState {
             is_hedge,
             operator_paused: ov.is_some_and(|o| o.disabled),
             disabled_until: None,
+            auto_dropped: false,
+            tox_base: (0, 0.0, 0.0),
+            maker_fills: 0,
             flatten: false,
             stale_pulled: false,
             quote: QuoteSet::default(),
