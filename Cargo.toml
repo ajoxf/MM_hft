@@ -13,6 +13,7 @@ members = [
     "crates/mm-storage",
     "crates/mm-monitor",
     "crates/mm-backtest",
+    "crates/mm-desk",
     "bins/mm-engine",
     "bins/mm-recorder",
     "bins/mm-scan",
@@ -42,6 +43,7 @@ mm-analytics = { path = "crates/mm-analytics" }
 mm-storage = { path = "crates/mm-storage" }
 mm-monitor = { path = "crates/mm-monitor" }
 mm-backtest = { path = "crates/mm-backtest" }
+mm-desk = { path = "crates/mm-desk" }
 
 # External (pinned; bump deliberately, never with a blanket `cargo update`)
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal", "io-util"] }
@@ -63,6 +65,12 @@ clap = { version = "=4.6.10", features = ["derive"] }
 hdrhistogram = "=7.6.0"
 proptest = "=1.12.0"
 criterion = "=0.8.2"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws", "form"] }
+minijinja = { version = "=3.1.0", default-features = false, features = ["builtins", "serde"] }
+hmac = "=0.13.0"
+sha2 = "=0.11.3"
+base64 = "=0.23.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

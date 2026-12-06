@@ -7,6 +7,7 @@
 pub mod clock;
 pub mod config;
 pub mod events;
+pub mod exec;
 pub mod instrument;
 pub mod num;
 pub mod order;
@@ -17,6 +18,7 @@ pub use clock::{Clock, ManualClock, Nanos, SystemClock};
 pub use events::{
     BookUpdate, BookUpdateKind, FeedState, FeedStatus, MarketEvent, RefQuote, RefTrade, TradePrint,
 };
+pub use exec::{AccountState, ExecEvent, OrderAction, RejectReason};
 pub use instrument::{Instrument, InstrumentId, InstrumentKind, InstrumentState};
 pub use num::{Dec, Grid, NumError, Px, Qty, Rounding};
 pub use order::{

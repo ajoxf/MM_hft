@@ -9,6 +9,9 @@ publish.workspace = true
 
 [dependencies]
 mm-core.workspace = true
+mm-strategy.workspace = true
+hdrhistogram.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

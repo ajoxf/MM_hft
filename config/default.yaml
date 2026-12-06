@@ -23,6 +23,9 @@ universe:
   majors_denylist_top_n: 20
 
 quoting:
+  # Base size of the innermost level (USD notional); outer levels use size_ladder multiples.
+  # Small orders keep each fill's adverse-selection loss small and inventory turning over.
+  quote_size_usd: 125
   # Risk aversion: how hard inventory pushes our prices to shed it. Higher = sheds faster.
   gamma: 0.1
   # Holding horizon (s) in the inventory skew. Longer = more skew per unit inventory.
@@ -44,6 +47,21 @@ quoting:
   requote_frac_of_half_spread: 0.25
   # At this fraction of the pair inventory limit, stop quoting the side that adds risk.
   inventory_pull_frac: 0.7
+
+fair_value:
+  # Weight on the lead venue (Binance, else Bybit) mid when it is fresh; the rest is local microprice.
+  # The lead venue moves first, so leaning on it keeps our quotes from being stale.
+  ref_weight: 0.6
+  # Half-life (s) of the average local-minus-lead basis. Removes a persistent price offset between venues.
+  basis_halflife_secs: 60
+  # Half-life (s) of the short-term volatility estimate (EWMA of 1 s returns).
+  vol_halflife_secs: 20
+  # A reference quote older than this (ms) is ignored. If the pair has a reference and it goes stale: Extreme regime.
+  ref_stale_ms: 1500
+  # Lead vs local mid gap above this fraction: pull the pair (one of the venues is wrong or broken).
+  max_divergence_frac: 0.02
+  # Spread multiplier for pairs with no reference venue at all (local microprice only).
+  no_ref_spread_mult: 2.0
 
 regimes:
   # Volatility percentile above which the market is "Elevated" (wider spreads).
@@ -91,6 +109,21 @@ risk:
   # Clock offset (ms) that raises a warning before it becomes a block.
   warn_clock_offset_ms: 250
 
+portfolio:
+  # Max beta-weighted net alt delta across all pairs, as a fraction of capital. Alts crash together:
+  # this caps the loss in a market-wide dump even when each pair is inside its own limit.
+  net_alt_delta_frac: 0.15
+  # Instrument used to hedge net alt delta above the cap (used for hedging only, never quoted).
+  hedge_instrument: BTC-USDT-SWAP
+  # Beta to the hedge instrument assumed for a pair until enough data exists to estimate it.
+  default_beta: 1.0
+  # Stress test shown on the dashboard: "if every alt moves this much at once, we lose X".
+  stress_move_frac: 0.30
+  # Stress test for one token gapping on its own (hack, delisting), applied to the largest position.
+  stress_single_gap_frac: 0.40
+  # Warn when the worst stress loss exceeds this fraction of capital.
+  stress_warn_frac: 0.03
+
 analytics:
   # Markout horizons (ms) measured after every fill. 5 s is the headline adverse-selection metric.
   markout_horizons_ms: [100, 1000, 5000, 30000, 60000]
@@ -120,3 +153,44 @@ recorder:
   zstd_level: 3
   # Seconds between recorder health lines (message rates, gaps, resyncs) in the log.
   stats_log_secs: 60
+
+engine:
+  # Strategy tag at the start of every client order id (1–4 alphanumerics).
+  strategy_tag: mm01
+  # Engine timer (ms): requotes, staleness checks, markout sampling.
+  timer_ms: 10
+  # Compare local orders and positions with the venue this often (s). Any mismatch pulls all quotes.
+  reconcile_secs: 5
+  # OKX dead man's switch: venue cancels everything if not refreshed within this (s). 0 = off.
+  cancel_all_after_secs: 15
+  # Non-post-only reject rate over 60 s that pauses the venue.
+  order_error_rate_max: 0.20
+  # Seconds a venue stays paused after the reject-rate trigger.
+  venue_pause_secs: 300
+  # Consecutive ack timeouts that pull all quotes on the venue.
+  ack_timeouts_max: 3
+
+sim:
+  # One-way latency (ms) between the engine and the paper exchange (order arrival and ack each take this).
+  latency_ms: 8.0
+  # Random seed for the paper exchange and the synthetic market (same seed = same run).
+  seed: 7
+  # Synthetic market: runs the whole stack and the monitor with no network at all.
+  synthetic:
+    # Number of synthetic pairs (named SYNA-USDT-SWAP, SYNB-…).
+    pairs: 4
+    start_price: 1.0
+    # True-price volatility (bps per sqrt(second)).
+    vol_bps_per_sqrt_s: 3.0
+    # Spread of the background book in ticks (tick = 1 bp of start price).
+    spread_ticks: 8
+    # Taker trades per second per pair (Poisson).
+    taker_rate_per_s: 1.0
+    # Average taker trade size (USD).
+    taker_size_usd: 400
+    # Fraction of takers who know where the price is going (they create adverse selection).
+    informed_frac: 0.2
+    # How far (ms) the local book lags the reference venue.
+    local_lag_ms: 150
+    # Simulation step (ms).
+    step_ms: 10

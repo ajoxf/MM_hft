@@ -1,0 +1,26 @@
+[package]
+name = "mm-desk"
+description = "Engine core shared by paper, live and backtest: owns books, strategy, OMS, risk, hedger and analytics state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mm-core.workspace = true
+mm-book.workspace = true
+mm-strategy.workspace = true
+mm-oms.workspace = true
+mm-risk.workspace = true
+mm-hedger.workspace = true
+mm-analytics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+mm-exchange.workspace = true
+
+[lints]
+workspace = true

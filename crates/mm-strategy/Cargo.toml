@@ -1,6 +1,6 @@
 [package]
 name = "mm-strategy"
-description = "Quoting model: fair value, volatility, lead-lag, regime detection, Avellaneda–Stoikov quoter and the requote rule (brief §1"
+description = "Quoting model: fair value, volatility, lead-lag, regime detection, Avellaneda–Stoikov quoter and the requote rule"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,10 @@ publish.workspace = true
 
 [dependencies]
 mm-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

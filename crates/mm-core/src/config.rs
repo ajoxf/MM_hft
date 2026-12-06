@@ -49,13 +49,17 @@ pub struct Config {
     pub capital_usd: f64,
     pub universe: UniverseCfg,
     pub quoting: QuotingCfg,
+    pub fair_value: FairValueCfg,
     pub regimes: RegimesCfg,
     pub hedging: HedgingCfg,
     pub risk: RiskCfg,
+    pub portfolio: PortfolioCfg,
     pub analytics: AnalyticsCfg,
     pub monitor: MonitorCfg,
     pub ai: AiCfg,
     pub recorder: RecorderCfg,
+    pub engine: EngineCfg,
+    pub sim: SimCfg,
     pub venues: VenuesCfg,
     pub pairs: PairsCfg,
 }
@@ -72,6 +76,7 @@ pub struct UniverseCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuotingCfg {
+    pub quote_size_usd: f64,
     pub gamma: f64,
     pub tau_secs: f64,
     pub k_sigma: f64,
@@ -82,6 +87,62 @@ pub struct QuotingCfg {
     pub size_ladder: Vec<f64>,
     pub requote_frac_of_half_spread: f64,
     pub inventory_pull_frac: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FairValueCfg {
+    pub ref_weight: f64,
+    pub basis_halflife_secs: f64,
+    pub vol_halflife_secs: f64,
+    pub ref_stale_ms: u64,
+    pub max_divergence_frac: f64,
+    pub no_ref_spread_mult: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortfolioCfg {
+    pub net_alt_delta_frac: f64,
+    pub hedge_instrument: String,
+    pub default_beta: f64,
+    pub stress_move_frac: f64,
+    pub stress_single_gap_frac: f64,
+    pub stress_warn_frac: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineCfg {
+    pub strategy_tag: String,
+    pub timer_ms: u64,
+    pub reconcile_secs: u64,
+    pub cancel_all_after_secs: u64,
+    pub order_error_rate_max: f64,
+    pub venue_pause_secs: u64,
+    pub ack_timeouts_max: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimCfg {
+    pub latency_ms: f64,
+    pub seed: u64,
+    pub synthetic: SyntheticCfg,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyntheticCfg {
+    pub pairs: usize,
+    pub start_price: f64,
+    pub vol_bps_per_sqrt_s: f64,
+    pub spread_ticks: i64,
+    pub taker_rate_per_s: f64,
+    pub taker_size_usd: f64,
+    pub informed_frac: f64,
+    pub local_lag_ms: f64,
+    pub step_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -353,33 +414,53 @@ impl Config {
     /// Sanity checks that turn a bad edit into a refusal to start rather than a bad trade.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let mut errs: Vec<String> = Vec::new();
-        let mut frac = |name: &str, v: f64| {
+        fn frac(errs: &mut Vec<String>, name: &str, v: f64) {
             if !(v > 0.0 && v <= 1.0) {
                 errs.push(format!("{name} must be in (0, 1], got {v}"));
             }
-        };
+        }
         let r = &self.risk;
-        frac("risk.max_order_frac", r.max_order_frac);
-        frac("risk.loss_budget_frac", r.loss_budget_frac);
-        frac("risk.gross_inventory_frac", r.gross_inventory_frac);
-        frac("risk.pair_daily_loss_frac", r.pair_daily_loss_frac);
-        frac("risk.desk_daily_loss_frac", r.desk_daily_loss_frac);
-        frac("risk.max_drawdown_frac", r.max_drawdown_frac);
-        frac("risk.venue_capital_frac", r.venue_capital_frac);
+        frac(&mut errs, "risk.max_order_frac", r.max_order_frac);
+        frac(&mut errs, "risk.loss_budget_frac", r.loss_budget_frac);
         frac(
+            &mut errs,
+            "risk.gross_inventory_frac",
+            r.gross_inventory_frac,
+        );
+        frac(
+            &mut errs,
+            "risk.pair_daily_loss_frac",
+            r.pair_daily_loss_frac,
+        );
+        frac(
+            &mut errs,
+            "risk.desk_daily_loss_frac",
+            r.desk_daily_loss_frac,
+        );
+        frac(&mut errs, "risk.max_drawdown_frac", r.max_drawdown_frac);
+        frac(&mut errs, "risk.venue_capital_frac", r.venue_capital_frac);
+        frac(
+            &mut errs,
             "quoting.inventory_pull_frac",
             self.quoting.inventory_pull_frac,
         );
         frac(
+            &mut errs,
             "quoting.requote_frac_of_half_spread",
             self.quoting.requote_frac_of_half_spread,
         );
-        frac("hedging.passive_at_frac", self.hedging.passive_at_frac);
         frac(
+            &mut errs,
+            "hedging.passive_at_frac",
+            self.hedging.passive_at_frac,
+        );
+        frac(
+            &mut errs,
             "hedging.aggressive_at_frac",
             self.hedging.aggressive_at_frac,
         );
         frac(
+            &mut errs,
             "regimes.elevated_vol_percentile",
             self.regimes.elevated_vol_percentile,
         );
@@ -420,6 +501,70 @@ impl Config {
         }
         if q.gamma < 0.0 || q.k_sigma < 0.0 || q.k_tox < 0.0 || q.min_edge_bps < 0.0 {
             errs.push("quoting gamma/k_sigma/k_tox/min_edge_bps must be ≥ 0".into());
+        }
+        if !positive(q.quote_size_usd) {
+            errs.push("quoting.quote_size_usd must be positive".into());
+        }
+        let fv = &self.fair_value;
+        if !(0.0..=1.0).contains(&fv.ref_weight) {
+            errs.push("fair_value.ref_weight must be in [0, 1]".into());
+        }
+        if !positive(fv.basis_halflife_secs) || !positive(fv.vol_halflife_secs) {
+            errs.push("fair_value half-lives must be positive".into());
+        }
+        if !(fv.max_divergence_frac > 0.0 && fv.max_divergence_frac < 0.2) {
+            errs.push("fair_value.max_divergence_frac must be in (0, 0.2)".into());
+        }
+        if fv.no_ref_spread_mult < 1.0 {
+            errs.push("fair_value.no_ref_spread_mult must be ≥ 1".into());
+        }
+        let pf = &self.portfolio;
+        frac(
+            &mut errs,
+            "portfolio.net_alt_delta_frac",
+            pf.net_alt_delta_frac,
+        );
+        frac(&mut errs, "portfolio.stress_move_frac", pf.stress_move_frac);
+        frac(
+            &mut errs,
+            "portfolio.stress_single_gap_frac",
+            pf.stress_single_gap_frac,
+        );
+        frac(&mut errs, "portfolio.stress_warn_frac", pf.stress_warn_frac);
+        if !positive(pf.default_beta) {
+            errs.push("portfolio.default_beta must be positive".into());
+        }
+        let e = &self.engine;
+        if e.strategy_tag.is_empty()
+            || e.strategy_tag.len() > 4
+            || !e.strategy_tag.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            errs.push("engine.strategy_tag must be 1–4 ASCII alphanumerics".into());
+        }
+        if e.timer_ms == 0 || e.timer_ms > 100 {
+            errs.push("engine.timer_ms must be 1–100".into());
+        }
+        if !(e.cancel_all_after_secs == 0 || (10..=120).contains(&e.cancel_all_after_secs)) {
+            errs.push("engine.cancel_all_after_secs must be 0 (off) or 10–120 (OKX range)".into());
+        }
+        frac(
+            &mut errs,
+            "engine.order_error_rate_max",
+            e.order_error_rate_max,
+        );
+        let sy = &self.sim.synthetic;
+        frac(
+            &mut errs,
+            "sim.synthetic.informed_frac",
+            sy.informed_frac.max(1e-12),
+        );
+        if sy.pairs == 0 || sy.step_ms == 0 || !positive(sy.start_price) || sy.spread_ticks < 1 {
+            errs.push(
+                "sim.synthetic: pairs, step_ms, start_price, spread_ticks must be positive".into(),
+            );
+        }
+        if self.sim.latency_ms < 0.0 {
+            errs.push("sim.latency_ms must be ≥ 0".into());
         }
         let u = &self.universe;
         if u.min_volume_24h_usd >= u.max_volume_24h_usd {
