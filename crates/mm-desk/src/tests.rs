@@ -213,3 +213,16 @@ fn report() {
         println!("{:?} {} {}", e.severity, e.source, e.message);
     }
 }
+
+/// Writes a realistic snapshot for monitor development:
+/// `MM_SNAPSHOT_OUT=path cargo test -p mm-desk --release -- --ignored dump_snapshot`.
+#[test]
+#[ignore]
+fn dump_snapshot() {
+    let mut h = Harness::new(cfg());
+    h.run(1800);
+    let s = h.desk.snapshot(h.now);
+    if let Ok(path) = std::env::var("MM_SNAPSHOT_OUT") {
+        std::fs::write(path, serde_json::to_string_pretty(&s).unwrap()).unwrap();
+    }
+}
