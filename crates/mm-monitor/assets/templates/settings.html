@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }} · Settings{% endblock %}
+{% block toolbar %}
+<label class="tfield">Find parameter<input id="f-find" type="search" placeholder="key, value or explanation" style="width:260px"></label>
+<button id="t-reload" class="tbtn" title="Reload the configuration the engine is running with"><span class="ic">@</span>Reload</button>
+<span class="tsep"></span>
+<span class="muted" style="max-width:520px">Read-only view of the running configuration. Nothing on this page changes a key or a limit.</span>
+{% endblock %}
+{% block content %}
+<div class="area">
+<div class="row">
+  <section class="panel c12"><div class="ptitle">How to change a setting<span class="right" id="cfg-count"></span></div>
+    <div class="howto">
+      <p>1. Edit the YAML file listed below (unknown keys are refused at start-up, so a typo never leaves a limit at its default), <b>or</b> set an environment override <code>MM__section__key=value</code>, e.g. <code>MM__risk__pair_inventory_usd=2500</code>.</p>
+      <p>2. Restart the engine. Values are read once at start-up; the monitor never writes configuration. Live mode also needs <code>MM_LIVE_CONFIRM=yes</code>.</p>
+      <p>Files: <span class="mono" id="cfg-files">—</span></p>
+      <p class="muted" id="cfg-note"></p>
+    </div></section>
+</div>
+<div class="row">
+  <div class="dock c6" id="cfg-left"></div>
+  <div class="dock c6" id="cfg-right"></div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/settings.js"></script>{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }} · Analysis{% endblock %}
+{% block toolbar %}
+<label class="tfield">Period<select id="f-period">
+  <option value="today">Today</option><option value="7d" selected>Last 7 days</option><option value="30d">Last 30 days</option>
+  <option value="mtd">Month to date</option><option value="all">All</option><option value="custom">Custom</option></select></label>
+<label class="tfield">From (UTC)<input id="f-from" type="date"></label>
+<label class="tfield">To (UTC)<input id="f-to" type="date"></label>
+<label class="tfield">Source<select id="f-source"><option value="live">Live</option><option value="paper" selected>Paper</option><option value="backtest">Backtest</option></select></label>
+<label class="tfield">Compare with<select id="f-compare"><option value="">(none)</option><option value="live">Live</option><option value="paper">Paper</option><option value="backtest" selected>Backtest</option></select></label>
+<label class="tfield">Instrument<select id="f-inst"><option value="">All instruments</option></select></label>
+<span class="tsep"></span>
+<button id="t-refresh" class="tbtn" title="Reload every panel"><span class="ic">@</span>Refresh</button>
+<a id="t-csv-rt" class="tbtn" href="/api/round-trips/csv?source=paper" title="Round-trip journal as CSV" style="text-decoration:none;color:inherit;display:inline-block"><span class="ic">CSV</span>Round trips</a>
+<a id="t-csv-fills" class="tbtn" href="/api/fills/csv?source=paper" title="Fill journal as CSV" style="text-decoration:none;color:inherit;display:inline-block"><span class="ic">CSV</span>Fills</a>
+<button id="t-recon" class="tbtn" title="Compare the local journal with OKX fills and positions"><span class="ic">=?</span>Reconcile with OKX</button>
+<button id="t-ai" class="tbtn" title="Run the AI post-trade analyzer on the latest batch"><span class="ic">AI</span>Run AI analysis</button>
+{% endblock %}
+{% block content %}
+<div class="area">
+<div class="row">
+  <section class="panel c4"><div class="ptitle">Performance Summary<span class="right" id="perf-range"></span></div><div class="pbody" id="p-perf"></div></section>
+  <section class="panel c5"><div class="ptitle">Markout Curve<span class="sub">average signed markout, bps, + = good for us</span></div>
+    <div class="pbody"><svg class="chart" id="mk-chart" height="200"></svg></div>
+    <div class="legend"><span><i style="border-color:#1c4f8c"></i>Buys</span><span><i style="border-color:#9a4a00"></i>Sells</span><span><i style="border-color:#1a1f26"></i>All</span><span><i style="border-color:#a15c00;border-top-style:dashed"></i>Half spread captured</span></div>
+    <div class="pbody" id="p-mk"></div></section>
+  <section class="panel c3"><div class="ptitle">5 s Markout Distribution<span class="sub">3 bps buckets</span></div>
+    <div class="pbody"><svg class="chart" id="hist-chart" height="200"></svg></div><div class="note" id="hist-note">—</div></section>
+</div>
+<div class="row">
+  <section class="panel c5"><div class="ptitle">P&amp;L Attribution<span class="sub">waterfall, USD and % of spread income</span></div><div class="pbody" id="p-attr"></div></section>
+  <div class="dock c7">
+    <section class="panel"><div class="ptitle">Net P&amp;L by Hour<span class="sub">UTC, USD</span></div><div class="heat" id="p-heat"></div><div class="note" id="heat-note">—</div></section>
+    <section class="panel"><div class="ptitle">Daily Net P&amp;L<span class="right" id="daily-sum"></span></div><div class="pbody"><svg class="chart" id="daily-chart" height="120"></svg></div></section>
+  </div>
+</div>
+<div class="row">
+  <section class="panel c12" id="instruments"><div class="ptitle">Per-Instrument Statistics<span class="sub">auto-drop when the 5 s markout ratio stays above 70% for 3 days</span></div><div class="pbody scroll" id="p-inst" style="max-height:330px"></div></section>
+</div>
+<div class="row">
+  <section class="panel c8" id="journal"><div class="ptitle">Round-Trip Journal<span class="sub">first fill → flat</span><span class="right" id="rt-sum"></span></div>
+    <div class="pbody scroll h-rt" id="p-rt"></div>
+    <div class="pager"><button class="sbtn" id="rt-prev">&lt; Prev</button><span id="rt-page">—</span><button class="sbtn" id="rt-next">Next &gt;</button></div></section>
+  <div class="dock c4">
+    <section class="panel" id="reconcile"><div class="ptitle">Reconciliation<span class="sub">local journal vs OKX</span><span class="right" id="rec-last"></span></div><div class="pbody" id="p-rec"></div></section>
+  </div>
+</div>
+<div class="row">
+  <section class="panel c7" id="ai"><div class="ptitle">AI Insights<span class="sub">Apply only for auto-applicable types, inside safe corridors</span><span class="right" id="ai-st"></span></div><div class="pbody scroll h-ai" id="p-ai"></div></section>
+  <section class="panel c5" id="risk-events"><div class="ptitle">Risk Events<span class="sub">kill-switch triggers and limit breaches</span></div><div class="pbody scroll h-ai" id="p-risk"></div></section>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/analysis.js"></script>{% endblock %}

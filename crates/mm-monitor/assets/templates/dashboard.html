@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }} · Dashboard{% endblock %}
+{% block toolbar %}
+<button id="t-quoting" class="tbtn" title="Switch quoting on or off for the whole desk"><span class="ic">Q</span><span id="t-quoting-lbl">Quoting —</span></button>
+<button id="t-pause" class="tbtn" title="Pause or resume quoting on the selected instrument"><span class="ic">||</span><span id="t-pause-lbl">Pause selected</span></button>
+<button id="t-flatpair" class="tbtn" title="Flatten the selected instrument"><span class="ic">=0</span>Flatten selected</button>
+<span class="tsep"></span>
+<button class="tbtn" data-post="/api/cancel-all" data-label="Cancel all" title="Cancel every resting order (quoting resumes next cycle unless switched off)"><span class="ic">X</span>Cancel all orders</button>
+<button class="tbtn" data-post="/api/flatten" data-label="Flatten all" data-confirm="Flatten ALL positions now? Quoting stays off until Resume." title="Flatten every position"><span class="ic">0</span>Flatten all</button>
+<button class="tbtn" data-post="/api/resume" data-label="Resume" title="Leave HALTED / FLATTENING (refused while the loss budget is breached)"><span class="ic">&gt;</span>Resume desk</button>
+<span class="tsep"></span>
+<button id="t-mode" class="tbtn" title="Mode is set in config (mode: record | paper | live); see Settings"><span class="ic">M</span><span id="t-mode-lbl">Mode —</span></button>
+<button id="t-layout" class="tbtn" title="Switch between the standard layout and a tall blotter"><span class="ic">#</span><span id="t-layout-lbl">Layout std</span></button>
+{% endblock %}
+{% block content %}
+<div class="area">
+<div class="row">
+  <div class="dock c4">
+    <section class="panel"><div class="ptitle">Account Summary<span class="right" id="acct-src"></span></div><div class="pbody" id="p-account"></div></section>
+    <section class="panel"><div class="ptitle">Fee Tier<span class="sub">OKX VIP ladder · information only, never changes quoting</span><span class="right" id="fee-age"></span></div><div class="pbody" id="p-fee"></div></section>
+  </div>
+  <div class="dock c5">
+    <section class="panel"><div class="ptitle">Risk Limits<span class="right" id="lim-sum"></span></div><div class="pbody" id="p-limits"></div></section>
+    <section class="panel"><div class="ptitle">Risk Register<span class="sub">brief §0.2: every risk, its control, its live metric</span></div><div class="pbody" id="p-register"></div></section>
+  </div>
+  <div class="dock c3">
+    <section class="panel"><div class="ptitle">Stress Test<span class="sub">alts ±30%, largest position gaps 40%</span><span class="right" id="stress-st"></span></div>
+      <div class="headline" id="stress-head">—</div><div class="pbody" id="p-stress"></div></section>
+    <section class="panel"><div class="ptitle">Intraday P&amp;L<span class="sub">from 00:00 UTC</span></div>
+      <div class="pbody"><svg class="chart" id="pnl-chart" height="170"></svg></div>
+      <div class="legend"><span><i style="border-color:#1e2f45"></i>Net <b id="pnl-net">—</b></span><span><i style="border-color:#0a7a3b;border-top-style:dashed"></i>Spread income <b id="pnl-spr">—</b></span></div></section>
+  </div>
+</div>
+<div class="row">
+  <div class="dock c9">
+    <section class="panel" id="quotes"><div class="ptitle">Quotes &amp; Positions<span class="sub">click a row for its depth ladder</span><span class="right" id="q-sum"></span></div><div class="pbody scroll h-quotes" id="p-quotes"></div></section>
+    <section class="panel"><div class="ptitle">Executions<span class="sub">newest first · edge vs fair value at fill · markout + = good for us</span><span class="right" id="x-sum"></span></div><div class="pbody scroll h-exec" id="p-exec"></div></section>
+  </div>
+  <div class="dock c3">
+    <section class="panel"><div class="ptitle">Depth Ladder<span class="right" id="lad-inst">—</span></div><div class="pbody" id="p-ladder"></div><div class="note" id="lad-note">Select an instrument in Quotes &amp; Positions.</div></section>
+  </div>
+</div>
+</div>
+<div class="bottomdock">
+<section class="panel"><div class="ptitle">Event Log<span class="sub">what happened and what the system did</span><span class="right" id="ev-sum"></span></div><div class="pbody scroll h-log" id="p-events"></div></section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/dashboard.js"></script>{% endblock %}
