@@ -71,6 +71,25 @@ pub struct UniverseCfg {
     pub min_volume_24h_usd: f64,
     pub max_volume_24h_usd: f64,
     pub majors_denylist_top_n: usize,
+    /// `alts` (default): mid-cap alts only, majors denied. `majors`: the most liquid swaps only
+    /// (an explicit operator choice; the alt band and denylist do not apply).
+    #[serde(default)]
+    pub mode: UniverseMode,
+    /// In `majors` mode: how many of the most liquid swaps (stablecoins and the hedge excluded).
+    #[serde(default = "default_majors_count")]
+    pub majors_count: usize,
+}
+
+fn default_majors_count() -> usize {
+    10
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UniverseMode {
+    #[default]
+    Alts,
+    Majors,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -353,6 +372,10 @@ pub struct RecorderPairsCfg {
 pub struct PairsCfg {
     /// Base assets never quoted regardless of volume ranking.
     pub majors_denylist: Vec<String>,
+    /// Established large caps eligible in `universe.mode: majors` (never meme or trending
+    /// tokens, never stablecoins).
+    #[serde(default)]
+    pub majors_allowlist: Vec<String>,
     #[serde(default)]
     pub overrides: std::collections::BTreeMap<String, PairOverride>,
     pub recorder: RecorderPairsCfg,
@@ -596,6 +619,12 @@ impl Config {
             errs.push("sim.latency_ms must be ≥ 0".into());
         }
         let u = &self.universe;
+        if u.mode == UniverseMode::Majors && !(1..=30).contains(&u.majors_count) {
+            errs.push("universe.majors_count must be 1..=30".into());
+        }
+        if u.mode == UniverseMode::Majors && self.pairs.majors_allowlist.is_empty() {
+            errs.push("universe.mode majors needs pairs.majors_allowlist".into());
+        }
         if u.min_volume_24h_usd >= u.max_volume_24h_usd {
             errs.push("universe.min_volume_24h_usd must be below max_volume_24h_usd".into());
         }
@@ -632,6 +661,14 @@ impl Config {
             )),
             _ => Ok(false),
         }
+    }
+
+    /// On the curated large-cap list used by `universe.mode: majors`.
+    pub fn is_established_major(&self, base: &str) -> bool {
+        self.pairs
+            .majors_allowlist
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(base))
     }
 
     pub fn is_major(&self, base: &str) -> bool {

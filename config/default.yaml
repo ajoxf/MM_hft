@@ -21,6 +21,12 @@ universe:
   max_volume_24h_usd: 200000000
   # Top-N pairs by volume are never quoted (fair value and hedging only).
   majors_denylist_top_n: 20
+  # alts: mid-cap alts only (the default). majors: the most liquid of the established large
+  # caps in pairs.yaml majors_allowlist (BTC stays the hedge; trending tokens never qualify) - tightest books, least adverse selection per fill, but the
+  # spread is often below our fee + min_edge floor, so expect fewer fills. Never automatic.
+  mode: alts
+  # majors mode only: how many of the most liquid swaps to quote.
+  majors_count: 10
 
 quoting:
   # Base size of the innermost level (USD notional); outer levels use size_ladder multiples.

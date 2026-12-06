@@ -30,6 +30,28 @@ majors_denylist:
   - DAI
   - FDUSD
 
+# Established large caps eligible when universe.mode is majors (the most liquid
+# universe.majors_count of them are quoted). Deliberately no meme/trending tokens and no
+# stablecoins: deep, steady books keep adverse selection per fill low. BTC is the hedge.
+majors_allowlist:
+  - ETH
+  - SOL
+  - XRP
+  - BNB
+  - DOGE
+  - ADA
+  - TRX
+  - LINK
+  - AVAX
+  - LTC
+  - BCH
+  - DOT
+  - XLM
+  - SUI
+  - TON
+  - HBAR
+  - UNI
+
 # Per-instrument overrides, keyed by OKX instId. Example:
 #   ARB-USDT-SWAP:
 #     disabled: false                 # true = never quote this pair
