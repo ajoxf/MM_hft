@@ -1,0 +1,20 @@
+[package]
+name = "mm-core"
+description = "Core types shared by every crate: venues, instruments, fixed-point prices and sizes, orders, fills, events, clock and config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_yaml.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

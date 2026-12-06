@@ -1,0 +1,18 @@
+[package]
+name = "mm-probe"
+description = "CLI: latency benchmark from a host to OKX (brief §2A.3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mm-probe"
+path = "src/main.rs"
+
+[dependencies]
+mm-core.workspace = true
+
+[lints]
+workspace = true

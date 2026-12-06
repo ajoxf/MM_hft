@@ -1,0 +1,87 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mm-core",
+    "crates/mm-book",
+    "crates/mm-exchange",
+    "crates/mm-strategy",
+    "crates/mm-oms",
+    "crates/mm-risk",
+    "crates/mm-hedger",
+    "crates/mm-scanner",
+    "crates/mm-analytics",
+    "crates/mm-storage",
+    "crates/mm-monitor",
+    "crates/mm-backtest",
+    "bins/mm-engine",
+    "bins/mm-recorder",
+    "bins/mm-scan",
+    "bins/mm-probe",
+    "bins/mm-backtest",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "UNLICENSED"
+publish = false
+repository = "https://github.com/ajoxf/MM_hft"
+
+[workspace.dependencies]
+# Internal crates
+mm-core = { path = "crates/mm-core" }
+mm-book = { path = "crates/mm-book" }
+mm-exchange = { path = "crates/mm-exchange" }
+mm-strategy = { path = "crates/mm-strategy" }
+mm-oms = { path = "crates/mm-oms" }
+mm-risk = { path = "crates/mm-risk" }
+mm-hedger = { path = "crates/mm-hedger" }
+mm-scanner = { path = "crates/mm-scanner" }
+mm-analytics = { path = "crates/mm-analytics" }
+mm-storage = { path = "crates/mm-storage" }
+mm-monitor = { path = "crates/mm-monitor" }
+mm-backtest = { path = "crates/mm-backtest" }
+
+# External (pinned; bump deliberately, never with a blanket `cargo update`)
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal", "io-util"] }
+tokio-tungstenite = { version = "=0.30.0", features = ["rustls-tls-webpki-roots", "url"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "json", "query", "http2"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["raw_value"] }
+serde_yaml = "=0.9.34"
+thiserror = "=2.0.21"
+anyhow = "=1.0.105"
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std", "serde"] }
+dotenvy = "=0.15.7"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "fmt", "json"] }
+tracing-appender = "=0.2.5"
+zstd = "=0.14.5"
+clap = { version = "=4.6.10", features = ["derive"] }
+hdrhistogram = "=7.6.0"
+proptest = "=1.12.0"
+criterion = "=0.8.2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Guardrail §8.4: no unwrap()/expect() outside tests. clippy.toml allows them in tests.
+unwrap_used = "deny"
+expect_used = "deny"
+# Guardrail §8.8: `let _ = result;` must be an explicit, commented #[allow].
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"   # keep symbols for perf/flamegraphs on the server
+

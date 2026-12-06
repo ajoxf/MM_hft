@@ -1,0 +1,18 @@
+[package]
+name = "mm-scan"
+description = "CLI: ranked pair table across venues"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mm-scan"
+path = "src/main.rs"
+
+[dependencies]
+mm-core.workspace = true
+
+[lints]
+workspace = true

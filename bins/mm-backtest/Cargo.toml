@@ -1,0 +1,18 @@
+[package]
+name = "mm-backtest-cli"
+description = "CLI: replay recorded data through the real strategy code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mm-backtest"
+path = "src/main.rs"
+
+[dependencies]
+mm-core.workspace = true
+
+[lints]
+workspace = true

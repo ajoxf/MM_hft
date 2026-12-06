@@ -1,0 +1,122 @@
+# MM_hft engine configuration.
+# Every value has a one-line plain-English note saying what it protects against or controls.
+# Override any key with an environment variable: MM__<section>__<key>=value
+#   e.g. MM__risk__pair_inventory_usd=2500
+# Unknown keys are refused at startup, so a typo can never leave a limit at its default.
+
+# record = public data only, never sends orders.
+# paper  = full engine with simulated fills (or OKX demo with demo keys).
+# live   = real money; ALSO requires MM_LIVE_CONFIRM=yes in the environment.
+mode: paper
+
+# Capital the desk risks. Every fractional limit below is a fraction of this.
+capital_usd: 50000
+
+universe:
+  # Most pairs quoted at once. Limits attention and rate-limit budget.
+  max_pairs: 20
+  # Below this 24h volume a book is too thin: our inventory would never turn over.
+  min_volume_24h_usd: 2000000
+  # Above this the big firms dominate: we would only get the fills they don't want.
+  max_volume_24h_usd: 200000000
+  # Top-N pairs by volume are never quoted (fair value and hedging only).
+  majors_denylist_top_n: 20
+
+quoting:
+  # Risk aversion: how hard inventory pushes our prices to shed it. Higher = sheds faster.
+  gamma: 0.1
+  # Holding horizon (s) in the inventory skew. Longer = more skew per unit inventory.
+  tau_secs: 30
+  # Half-spread per unit of short-term volatility. Protects against being picked off in fast markets.
+  k_sigma: 1.0
+  # Extra half-spread per unit of recent markout loss. Widens when informed traders are hitting us.
+  k_tox: 0.5
+  # Floor on edge over fees (bps). Never quote a spread that only pays the exchange.
+  min_edge_bps: 2.0
+  # Price levels per side. More levels = more resting risk.
+  levels: 3
+  # Gap between our levels (bps).
+  level_spacing_bps: 3.0
+  # Size per level as a multiple of the base level size; outer levels larger.
+  size_ladder: [1.0, 1.5, 2.0]
+  # Only replace an order if its target price moves > this fraction of the half-spread.
+  # Saves queue position and rate-limit budget (OKX fill-ratio rules).
+  requote_frac_of_half_spread: 0.25
+  # At this fraction of the pair inventory limit, stop quoting the side that adds risk.
+  inventory_pull_frac: 0.7
+
+regimes:
+  # Volatility percentile above which the market is "Elevated" (wider spreads).
+  elevated_vol_percentile: 0.80
+  # Spread multiplier in the Elevated regime.
+  elevated_spread_mult: 2.0
+  # A price gap this many sigmas wide means "Extreme": pull all quotes and hedge to flat.
+  extreme_gap_sigmas: 6.0
+  # Seconds to stay out after an Extreme event before quoting again.
+  cooloff_secs: 120
+
+hedging:
+  # Above this fraction of the inventory limit, post a passive hedge on the hedge instrument.
+  passive_at_frac: 0.4
+  # Above this fraction, cross the spread to hedge (taker fees accepted to cut risk).
+  aggressive_at_frac: 0.8
+  # Inventory older than this (s) is hedged aggressively regardless of size.
+  max_inventory_age_secs: 600
+
+risk:
+  # Largest single order as a fraction of capital. Stops a fat-finger or sizing bug.
+  max_order_frac: 0.005
+  # Max inventory per pair (USD). Caps the loss if one token gaps 20-40%.
+  pair_inventory_usd: 5000
+  # Max effective account leverage. Keeps perp positions far from liquidation.
+  max_leverage: 3.0
+  # Cumulative loss over the whole experiment that halts the desk until the operator edits config.
+  loss_budget_frac: 0.10
+  # Gross inventory across all pairs above this fraction of capital widens every spread x2.
+  gross_inventory_frac: 0.40
+  # Daily loss on one pair that disables it until 00:00 UTC.
+  pair_daily_loss_frac: 0.001
+  # Daily loss on the desk that pulls all quotes, flattens and waits for the operator.
+  desk_daily_loss_frac: 0.005
+  # Drawdown from peak equity that halts the desk for a strategy review.
+  max_drawdown_frac: 0.05
+  # Max fraction of capital kept on OKX (exchange freeze / hack risk). Sweep the rest weekly.
+  venue_capital_frac: 0.40
+  # No book update for this long (ms) on a quoted pair pulls its quotes. Stops quoting blind.
+  stale_book_ms: 500
+  # Order ack slower than this (ms) pulls all quotes on the venue.
+  max_ack_ms: 2000
+  # Clock offset to the venue (ms) beyond which no orders are sent (signed requests expire).
+  max_clock_offset_ms: 1000
+  # Clock offset (ms) that raises a warning before it becomes a block.
+  warn_clock_offset_ms: 250
+
+analytics:
+  # Markout horizons (ms) measured after every fill. 5 s is the headline adverse-selection metric.
+  markout_horizons_ms: [100, 1000, 5000, 30000, 60000]
+
+monitor:
+  # Loopback only. Reach it via SSH tunnel or an authenticated reverse proxy; never public.
+  bind: 127.0.0.1:8080
+  # Dashboard refresh rate (Hz).
+  snapshot_hz: 4
+
+ai:
+  # Model for the post-trade analyzer and health monitor. Disabled without ANTHROPIC_API_KEY.
+  model: claude-sonnet-5-5
+  # Run a post-trade analysis every N round trips per pair.
+  analyze_every_round_trips: 50
+  # Seconds between AI health checks.
+  health_check_secs: 900
+
+recorder:
+  # Where tick files and instrument snapshots are written (gitignored).
+  data_dir: data
+  # Max seconds of data held in memory before a compressed frame is written (crash loses at most this).
+  flush_secs: 5
+  # Also flush when this many uncompressed bytes are buffered.
+  flush_bytes: 4194304
+  # zstd compression level (1 fast ... 19 small). 3 is a good default for a 24/7 recorder.
+  zstd_level: 3
+  # Seconds between recorder health lines (message rates, gaps, resyncs) in the log.
+  stats_log_secs: 60

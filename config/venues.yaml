@@ -1,0 +1,80 @@
+# Venue endpoints, rate limits and fees.
+# Brief §3: verify every figure against the venue's current docs and record the date in verified_on.
+# Status 2026-12-06: figures transcribed from the build brief (checked by the operator, Dec 2026).
+# The build sandbox could not reach the venues, so endpoints were NOT re-tested live from here.
+# Re-check before Phase 2 and update verified_on.
+
+okx:
+  verified_on: "2026-12-06 (from brief; not live-tested from build sandbox)"
+  live:
+    rest_url: https://www.okx.com
+    ws_public: wss://ws.okx.com:8443/ws/v5/public
+    ws_private: wss://ws.okx.com:8443/ws/v5/private
+    ws_business: wss://ws.okx.com:8443/ws/v5/business
+  # Demo trading: separate keys, header x-simulated-trading: 1 (error 50101 = key/env mismatch).
+  demo:
+    rest_url: https://www.okx.com
+    ws_public: wss://wspap.okx.com:8443/ws/v5/public
+    ws_private: wss://wspap.okx.com:8443/ws/v5/private
+    ws_business: wss://wspap.okx.com:8443/ws/v5/business
+  fees:
+    # Operator account tier. At VIP 4 we PAY to make; there is no rebate (brief §3.1).
+    # Refreshed from the API at startup; an alert fires if the API disagrees with this file.
+    vip_tier: 4
+    swap: { maker_bps: 0.8, taker_bps: 2.7 }   # Group 1 perpetuals
+    spot: { maker_bps: 3.0, taker_bps: 4.5 }   # Group 1 spot
+  rate_limits:
+    # Place / cancel / amend: per instrument. The OMS refuses locally when empty.
+    order_per_inst: { requests: 60, window_ms: 2000 }
+    # Batch place / cancel: orders per instrument.
+    batch_orders_per_inst: { requests: 300, window_ms: 2000 }
+    # Orders per batch request.
+    max_batch_size: 20
+    # Sub-account cap on order + amend requests. VIP5+ can earn more with a high fill ratio.
+    subaccount_orders: { requests: 1000, window_ms: 2000 }
+    # Subscribe/unsubscribe/login requests per connection per hour; resync storms must respect it.
+    ws_subscribe_per_hour: 480
+  # Send "ping" this often; OKX drops a connection silent for 30 s.
+  ws_ping_secs: 20
+  # No message at all for this long = dead socket; reconnect.
+  ws_idle_timeout_secs: 30
+  # Instruments per public WebSocket connection (books + trades each). Limits blast radius of one socket.
+  public_insts_per_conn: 25
+  # Public order book channel: 400 levels, snapshot then incremental with seqId/prevSeqId.
+  # books50-l2-tbt (tick-by-tick) needs a logged-in VIP4+ connection: adopt in Phase 2.
+  books_channel: books
+  trades_channel: trades
+
+# Binance USD-M futures, PUBLIC data only (no account, no keys). Fair-value lead venue.
+binance:
+  verified_on: "2026-12-06 (from brief; not live-tested from build sandbox)"
+  enabled: true
+  rest_url: https://fapi.binance.com
+  # Combined-stream endpoint. Binance has been migrating futures WS paths; re-check before Phase 2.
+  ws_public: wss://fstream.binance.com/stream
+  # Binance pings us; we only answer. Our own ping interval is unused (0 = off).
+  ws_ping_secs: 0
+  ws_idle_timeout_secs: 30
+  max_streams_per_conn: 200
+  max_args_per_subscribe: 200
+  # Engine is in Tokyo next to OKX and Binance.
+  expected_latency_ms: 2.0
+  # bookTicker skips updates by design, so ids are only required to increase.
+  strict_seq: false
+
+# Bybit linear perpetuals, PUBLIC data only. Secondary reference (Singapore: slower, weighted less).
+bybit:
+  verified_on: "2026-12-06 (from brief; not live-tested from build sandbox)"
+  enabled: true
+  rest_url: https://api.bybit.com
+  ws_public: wss://stream.bybit.com/v5/public/linear
+  # Bybit asks clients to send {"op":"ping"} every 20 s.
+  ws_ping_secs: 20
+  ws_idle_timeout_secs: 30
+  max_streams_per_conn: 200
+  max_args_per_subscribe: 10
+  expected_latency_ms: 35.0
+  # Require orderbook update id u to increase by exactly 1 between deltas; a jump drops the book.
+  # Check the recorder's gap counter after the first 24 h: if Bybit gaps are constant while the
+  # data looks fine, the venue does not guarantee consecutive ids and this should be false.
+  strict_seq: true

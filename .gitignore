@@ -1,0 +1,6 @@
+/target
+.env
+/data/
+*.log
+*.mmt.zst
+.DS_Store

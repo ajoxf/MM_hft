@@ -1,0 +1,18 @@
+[package]
+name = "mm-book"
+description = "L2 order book with sequence checks, microprice, imbalance, depth and crossed/stale detection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mm-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

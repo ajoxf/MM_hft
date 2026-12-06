@@ -1,0 +1,49 @@
+# Pair universe: majors denylist, per-pair overrides and the recorder's selection.
+
+# Base assets we never quote (brief §0.1). The scanner ALSO excludes the live top-N by volume
+# (universe.majors_denylist_top_n), so this list is a floor, not the whole rule.
+# Majors remain usable as fair-value references and hedges.
+majors_denylist:
+  - BTC
+  - ETH
+  - SOL
+  - XRP
+  - BNB
+  - DOGE
+  - ADA
+  - TRX
+  - LINK
+  - AVAX
+  - SUI
+  - TON
+  - LTC
+  - BCH
+  - DOT
+  - XLM
+  - HBAR
+  - SHIB
+  - PEPE
+  - UNI
+  # Stablecoins: nothing to make a market in.
+  - USDC
+  - USDT
+  - DAI
+  - FDUSD
+
+# Per-instrument overrides, keyed by OKX instId. Example:
+#   ARB-USDT-SWAP:
+#     disabled: false                 # true = never quote this pair
+#     pair_inventory_usd: 2500        # tighter inventory cap than the default
+#     binance: { symbol: ARBUSDT, price_mult: 1 }      # force the reference mapping
+#     bybit:   { symbol: ARBUSDT, price_mult: 1 }
+# Reference mappings are discovered automatically (XYZUSDT, 1000XYZUSDT, ...); override only when wrong.
+overrides: {}
+
+recorder:
+  # Explicit OKX instIds to record. Leave empty to auto-select by the universe rules
+  # (USDT perps, live, not a major, not top-N by volume, 24h volume within the band).
+  instruments: []
+  # How many instruments auto-selection keeps (brief §6 Phase 1: 50 candidates).
+  auto_count: 50
+  # Also record the OKX spot book of each selected base (hedge leg and spot candidates).
+  include_spot: false

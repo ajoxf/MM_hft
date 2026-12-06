@@ -1,0 +1,21 @@
+[package]
+name = "mm-engine"
+description = "The trading process: record | paper | live"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mm-engine"
+path = "src/main.rs"
+
+[dependencies]
+mm-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+dotenvy.workspace = true
+
+[lints]
+workspace = true
