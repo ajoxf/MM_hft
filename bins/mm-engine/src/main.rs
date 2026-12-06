@@ -10,7 +10,9 @@
 //! in `monitor.bind` while the engine runs.
 
 mod core;
+mod okx_exec;
 mod okx_market;
+mod order_tests;
 mod paper;
 
 use anyhow::{Context, Result, bail};
@@ -35,6 +37,15 @@ enum Market {
     /// Deterministic synthetic alt-coin market (config `sim.synthetic`).
     Synthetic,
     /// Live OKX public data (books + trades) with Binance/Bybit references; fills simulated.
+    Okx,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum, PartialEq)]
+enum Exec {
+    /// Paper exchange: queue-model fills, nothing leaves this machine.
+    Sim,
+    /// Real OKX order path. Demo keys (OKX_DEMO_MODE=true) trade OKX demo; live keys need
+    /// `mode: live` and MM_LIVE_CONFIRM=yes. The order test suite must pass before quoting.
     Okx,
 }
 
@@ -71,6 +82,12 @@ struct Args {
     /// Stop after this many seconds (smoke tests). Default: run until Ctrl-C / SIGTERM.
     #[arg(long)]
     duration_secs: Option<u64>,
+    /// Where orders go.
+    #[arg(long, value_enum, default_value = "sim")]
+    exec: Exec,
+    /// Run the order test suite before quoting (always on with `--exec okx`).
+    #[arg(long)]
+    order_tests: bool,
     /// Do not start the monitor web server.
     #[arg(long)]
     no_monitor: bool,
@@ -97,14 +114,10 @@ fn main() -> Result<()> {
     }
     match cfg.mode {
         Mode::Record => bail!("record mode is served by the mm-recorder binary"),
-        Mode::Live => bail!(
-            "live trading is not enabled in this build: the OKX order path must first pass the \
-             order-test suite on OKX demo (docs/10_OKX_TRADING.md). Use mode: paper."
-        ),
-        Mode::Paper => {}
+        Mode::Live | Mode::Paper => {}
     }
     let _log_guard = init_logging(&args.logs)?;
-    run_paper(args, cfg)
+    run(args, cfg, live)
 }
 
 fn init_logging(dir: &std::path::Path) -> Result<tracing_appender::non_blocking::WorkerGuard> {
@@ -123,13 +136,34 @@ fn init_logging(dir: &std::path::Path) -> Result<tracing_appender::non_blocking:
     Ok(guard)
 }
 
-fn run_paper(args: Args, cfg: Config) -> Result<()> {
+fn run(args: Args, cfg: Config, live_allowed: bool) -> Result<()> {
     let now = Nanos(
         chrono::Utc::now()
             .timestamp_nanos_opt()
             .context("system clock out of range")?,
     );
-    let source = "paper";
+    // Which orders go where, and the live gate (guardrail: real orders need mode: live AND
+    // MM_LIVE_CONFIRM=yes AND live keys; demo keys are always safe).
+    let creds = match args.exec {
+        Exec::Sim => None,
+        Exec::Okx => Some(okx_exec::credentials()?),
+    };
+    let source = match (&creds, cfg.mode) {
+        (None, Mode::Paper) => "paper",
+        (None, _) => bail!("mode: live needs --exec okx (the paper exchange never sends orders)"),
+        (Some(c), _) if c.is_demo() => "demo",
+        (Some(_), Mode::Live) if live_allowed => "live",
+        (Some(_), _) => bail!(
+            "these are LIVE OKX keys (OKX_DEMO_MODE=false): real orders need `mode: live` in \
+             config/default.yaml and MM_LIVE_CONFIRM=yes in the environment"
+        ),
+    };
+    if creds.is_some() && args.market != Market::Okx {
+        bail!("--exec okx needs --market okx");
+    }
+    if source == "live" {
+        tracing::warn!("LIVE TRADING: real orders, real money");
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -184,7 +218,28 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
         }
     };
     let mut market = market;
-    let mut venue = paper::SimVenue(sim);
+    let mut kill_hook: Option<mm_monitor::server::Hook> = None;
+    let mut venue: Box<dyn core::ExecVenue + Send> = match creds {
+        None => Box::new(paper::SimVenue(sim)),
+        Some(c) => {
+            let insts: Vec<_> = desk.pairs.iter().map(|p| p.inst.clone()).collect();
+            let v = rt
+                .block_on(okx_exec::start(&cfg, c, &insts, sd_rx.clone()))
+                .context("starting the OKX order path")?;
+            let k = v.kill_handle();
+            let h = rt.handle().clone();
+            // The kill switch reaches OKX REST directly, whatever the engine loop is doing.
+            kill_hook = Some(Arc::new(move || {
+                let k = k.clone();
+                h.spawn(async move {
+                    let r = k.cancel_all().await;
+                    tracing::warn!(report = ?r, "kill switch: REST cancel-all done");
+                });
+            }));
+            Box::new(v)
+        }
+    };
+    let preflight = args.order_tests || args.exec == Exec::Okx;
 
     // Shared with the monitor.
     let first = serde_json::to_value(desk.snapshot(now)).unwrap_or(Value::Null);
@@ -193,6 +248,8 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
     let kill_flag = Arc::new(AtomicBool::new(false));
     let reconcile = Arc::new(Mutex::new(json!({"last_run_ms": null, "rows": []})));
     let shutdown = Arc::new(AtomicBool::new(false));
+    let tests_status = Arc::new(Mutex::new(order_tests::idle_status()));
+    let tests_requested = Arc::new(AtomicBool::new(false));
 
     let mut io = core::LoopIo {
         snap_tx,
@@ -202,6 +259,8 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
         shutdown: shutdown.clone(),
         journal: jtx,
         intents,
+        tests: tests_status.clone(),
+        tests_requested: tests_requested.clone(),
     };
     let loop_cfg = core::LoopCfg {
         step: Duration::from_millis(cfg.sim.synthetic.step_ms.max(1)),
@@ -209,6 +268,7 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
         reconcile_every_ms: i64::try_from(cfg.engine.reconcile_secs * 1000).unwrap_or(5000),
         pnl_every_ms: 10_000,
         duration: args.duration_secs.map(Duration::from_secs),
+        preflight,
     };
 
     let engine = std::thread::Builder::new()
@@ -238,9 +298,12 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
         snapshot: snap_rx,
         cmd: cmd_tx,
         kill_flag,
-        kill_hook: None,
+        kill_hook,
         reconcile,
-        tests: None,
+        tests: Some(Arc::new(order_tests::EngineTests {
+            status: tests_status,
+            requested: tests_requested,
+        })),
     };
     let cfg_arc = Arc::new(cfg);
     let no_monitor = args.no_monitor;

@@ -31,6 +31,27 @@ pub trait MarketSource {
     fn resync(&mut self, _inst: InstrumentId) {}
 }
 
+impl<T: ExecVenue + ?Sized> ExecVenue for Box<T> {
+    fn on_market(&mut self, ev: &MarketEvent) {
+        (**self).on_market(ev);
+    }
+    fn submit(&mut self, actions: &[OrderAction], now: Nanos) {
+        (**self).submit(actions, now);
+    }
+    fn poll(&mut self, now: Nanos, out: &mut Vec<ExecEvent>) {
+        (**self).poll(now, out);
+    }
+    fn cancel_all_now(&mut self, now: Nanos) {
+        (**self).cancel_all_now(now);
+    }
+    fn account_state(&mut self, now: Nanos) -> Option<AccountState> {
+        (**self).account_state(now)
+    }
+    fn link_up(&self) -> bool {
+        (**self).link_up()
+    }
+}
+
 pub trait ExecVenue {
     /// Market data the venue model needs (paper exchange queue model). No-op for a real venue.
     fn on_market(&mut self, _ev: &MarketEvent) {}
@@ -53,6 +74,9 @@ pub struct LoopIo {
     pub shutdown: Arc<AtomicBool>,
     pub journal: JournalTx,
     pub intents: IntentLog,
+    /// Order test suite: last report (JSON) and the monitor's run request.
+    pub tests: Arc<Mutex<Value>>,
+    pub tests_requested: Arc<AtomicBool>,
 }
 
 pub struct LoopCfg {
@@ -62,6 +86,15 @@ pub struct LoopCfg {
     pub pnl_every_ms: i64,
     /// Stop after this long (smoke tests), else run until shutdown.
     pub duration: Option<Duration>,
+    /// Run the order test suite before quoting; quote only if it passes.
+    pub preflight: bool,
+}
+
+/// Order test suite in progress: quoting is off, waiting for our orders to clear.
+struct TestPhase {
+    not_before: i64,
+    give_up: i64,
+    resume_quoting: bool,
 }
 
 fn now_wall() -> Nanos {
@@ -226,6 +259,19 @@ pub fn run<M: MarketSource + ?Sized, V: ExecVenue>(
     let mut kill_seen = false;
     let mut link = venue.link_up();
     let mut intent_failed = false;
+    let mut tests: Option<TestPhase> = None;
+    if cfg.preflight {
+        if let Err(e) = desk.command(Command::SetQuoting(false), start) {
+            tracing::error!(error = %e, "could not hold quoting for the preflight");
+        }
+        tests = Some(TestPhase {
+            // Give the books a few seconds to come up.
+            not_before: start.0 + 3_000_000_000,
+            give_up: start.0 + 60_000_000_000,
+            resume_quoting: true,
+        });
+        tracing::warn!("preflight: order test suite runs before any quoting");
+    }
     loop {
         let now = now_wall();
         let t0 = std::time::Instant::now();
@@ -267,6 +313,55 @@ pub fn run<M: MarketSource + ?Sized, V: ExecVenue>(
             // The requester may have timed out and gone; that is fine.
             if req.reply.send(r).is_err() {
                 tracing::debug!("command reply dropped (requester gone)");
+            }
+        }
+        // 4b. Order test suite: requested, draining, or due.
+        if tests.is_none() && io.tests_requested.swap(false, Ordering::SeqCst) {
+            let resume = desk.snapshot(now).quoting_on;
+            if let Err(e) = desk.command(Command::SetQuoting(false), now) {
+                tracing::error!(error = %e, "could not pause quoting for the order tests");
+            }
+            tests = Some(TestPhase {
+                not_before: now.0 + 500_000_000,
+                give_up: now.0 + 15_000_000_000,
+                resume_quoting: resume,
+            });
+        }
+        if let Some(tp) = &tests
+            && now.0 >= tp.not_before
+            && (desk.oms.open_count() == 0 || now.0 >= tp.give_up)
+        {
+            let resume = tp.resume_quoting;
+            tests = None;
+            let status = io.tests.clone();
+            let (rep, others) = crate::order_tests::run(desk, venue, &mut io.intents, |r| {
+                set(&status, r.to_json());
+            });
+            let now2 = now_wall();
+            for e in &others {
+                desk.on_exec(e, now2);
+            }
+            if rep.passed() {
+                tracing::info!(target = %rep.target, "order test suite PASSED");
+                if resume && let Err(e) = desk.command(Command::SetQuoting(true), now2) {
+                    tracing::error!(error = %e, "could not resume quoting");
+                }
+            } else {
+                let failed: Vec<String> = rep
+                    .scenarios
+                    .iter()
+                    .filter(|s| s.status == "FAIL")
+                    .map(|s| format!("{}: {}", s.name, s.detail))
+                    .collect();
+                tracing::error!(?failed, "order test suite FAILED; quoting stays off");
+                pump.push(JournalMsg::Risk(RiskRow {
+                    ts_ns: now2.0,
+                    severity: "HALT".into(),
+                    trigger: "order_tests".into(),
+                    scope: "desk".into(),
+                    message: format!("order test suite failed: {}", failed.join("; ")),
+                    action: "quoting stays off until the suite passes".into(),
+                }));
             }
         }
         // 5. Timers: quoting, risk, hedging.

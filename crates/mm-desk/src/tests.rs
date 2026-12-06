@@ -253,3 +253,29 @@ fn silent_feed_pulls_quotes() {
     }
     assert!(s.events.iter().any(|e| e.source == "stale_book"));
 }
+
+#[test]
+fn reconcile_halts_only_on_a_confirmed_mismatch() {
+    let mut h = Harness::new(cfg());
+    h.run(30);
+    let inst = h.desk.pairs[0].inst.id;
+    let mut st = h.sim.account_state();
+    // The venue claims a position we do not have.
+    st.positions.retain(|(i, _)| *i != inst);
+    st.positions
+        .push((inst, Qty(h.desk.pairs[0].pos_lots + 50)));
+    h.desk.reconcile(&st, h.now);
+    assert_eq!(
+        h.desk.snapshot(h.now).desk_state,
+        "RUNNING",
+        "one pass must not halt"
+    );
+    // A clean pass resets the count.
+    let clean = h.sim.account_state();
+    if h.sim.next_due().is_none() {
+        h.desk.reconcile(&clean, h.now);
+    }
+    h.desk.reconcile(&st, h.now);
+    h.desk.reconcile(&st, h.now);
+    assert_eq!(h.desk.snapshot(h.now).desk_state, "HALTED");
+}

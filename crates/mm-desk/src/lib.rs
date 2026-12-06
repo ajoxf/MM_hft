@@ -49,6 +49,8 @@ pub struct Desk {
     by_inst: HashMap<InstrumentId, u16>,
     /// Last book or trade event for any of our OKX instruments (feed liveness).
     last_feed_ns: Nanos,
+    /// Consecutive reconciliation passes that disagreed with the venue.
+    reconcile_strikes: u8,
     pub oms: Oms,
     pnl: PnlBook,
     markouts: MarkoutTracker,
@@ -141,6 +143,7 @@ impl Desk {
             throttle: HashMap::new(),
             cfg,
             last_feed_ns: now,
+            reconcile_strikes: 0,
         }
     }
 
@@ -1340,8 +1343,15 @@ impl Desk {
             }
         }
         self.reconcile_clean = problems.is_empty();
-        if !problems.is_empty() && !self.state.halted() {
-            self.halt(now, "reconciliation", problems.join("; "), false);
+        // A REST snapshot can race a fill or an ack in flight: one bad pass is only a warning;
+        // the same disagreement on the next pass is a real mismatch and halts the desk.
+        if problems.is_empty() {
+            self.reconcile_strikes = 0;
+        } else {
+            self.reconcile_strikes = self.reconcile_strikes.saturating_add(1);
+            if self.reconcile_strikes >= 2 && !self.state.halted() {
+                self.halt(now, "reconciliation", problems.join("; "), false);
+            }
         }
     }
 
