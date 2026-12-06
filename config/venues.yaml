@@ -8,15 +8,15 @@ okx:
   verified_on: "2026-12-06 (from brief; not live-tested from build sandbox)"
   live:
     rest_url: https://www.okx.com
-    ws_public: wss://ws.okx.com:8443/ws/v5/public
-    ws_private: wss://ws.okx.com:8443/ws/v5/private
-    ws_business: wss://ws.okx.com:8443/ws/v5/business
+    ws_public: wss://ws.okx.com/ws/v5/public
+    ws_private: wss://ws.okx.com/ws/v5/private
+    ws_business: wss://ws.okx.com/ws/v5/business
   # Demo trading: separate keys, header x-simulated-trading: 1 (error 50101 = key/env mismatch).
   demo:
     rest_url: https://www.okx.com
-    ws_public: wss://wspap.okx.com:8443/ws/v5/public
-    ws_private: wss://wspap.okx.com:8443/ws/v5/private
-    ws_business: wss://wspap.okx.com:8443/ws/v5/business
+    ws_public: wss://wspap.okx.com/ws/v5/public
+    ws_private: wss://wspap.okx.com/ws/v5/private
+    ws_business: wss://wspap.okx.com/ws/v5/business
   fees:
     # Operator account tier. At VIP 4 we PAY to make; there is no rebate (brief §3.1).
     # Refreshed from the API at startup; an alert fires if the API disagrees with this file.

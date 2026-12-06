@@ -47,6 +47,8 @@ pub struct Desk {
     limits: GateLimits,
     pub pairs: Vec<PairState>,
     by_inst: HashMap<InstrumentId, u16>,
+    /// Last book or trade event for any of our OKX instruments (feed liveness).
+    last_feed_ns: Nanos,
     pub oms: Oms,
     pnl: PnlBook,
     markouts: MarkoutTracker,
@@ -138,6 +140,7 @@ impl Desk {
             orders_per_s: 0.0,
             throttle: HashMap::new(),
             cfg,
+            last_feed_ns: now,
         }
     }
 
@@ -219,6 +222,7 @@ impl Desk {
                 let Some(&p) = self.by_inst.get(&u.inst) else {
                     return;
                 };
+                self.last_feed_ns = now;
                 let ps = &mut self.pairs[p as usize];
                 if let Err(e) = ps.book.apply(u) {
                     if e.is_fatal() {
@@ -262,7 +266,12 @@ impl Desk {
                     ps.fv.clear_local();
                 }
             }
-            MarketEvent::Trade(_) | MarketEvent::RefTrade(_) => {}
+            MarketEvent::Trade(t) => {
+                if self.by_inst.contains_key(&t.inst) {
+                    self.last_feed_ns = now;
+                }
+            }
+            MarketEvent::RefTrade(_) => {}
         }
     }
 
@@ -517,7 +526,13 @@ impl Desk {
         let (regime, changed) = ps.regime.update(&inputs, now);
         let reason = ps.regime.reason();
         let sym = ps.inst.id.symbol.as_str().to_owned();
-        let stale = !ps.book.is_live() || ps.book.is_stale(now, Nanos(stale_ns));
+        // OKX pushes a book only when it changes, so a quiet book is not a dead one. Stale means
+        // the feed itself went quiet (or the book is invalid); a book unchanged for 60× the
+        // threshold is pulled regardless, as a backstop.
+        let feed_quiet = now.saturating_sub(self.last_feed_ns) > Nanos(stale_ns);
+        let stale = !ps.book.is_live()
+            || (feed_quiet && ps.book.is_stale(now, Nanos(stale_ns)))
+            || ps.book.is_stale(now, Nanos(stale_ns.saturating_mul(60)));
         let was_stale = ps.stale_pulled;
         ps.stale_pulled = stale;
         if changed && regime == Regime::Extreme && !ps.is_hedge {

@@ -168,7 +168,12 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
         }
         Market::Okx => {
             let m = rt
-                .block_on(okx_market::start(&cfg, &args.inst, args.pairs, sd_rx.clone()))
+                .block_on(okx_market::start(
+                    &cfg,
+                    &args.inst,
+                    args.pairs,
+                    sd_rx.clone(),
+                ))
                 .context("starting OKX market data")?;
             for i in &m.instruments {
                 sim.add_instrument(i.clone());

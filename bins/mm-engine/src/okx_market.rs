@@ -63,7 +63,11 @@ pub async fn start(
     let okx = OkxRest::new(http.clone(), &okx_cfg.live.rest_url);
     let clock_offset_ms = match okx.server_time().await {
         Ok(c) => {
-            info!(offset_ms = format!("{:.1}", c.offset_ms), rtt_ms = format!("{:.1}", c.rtt_ms), "clock vs OKX");
+            info!(
+                offset_ms = format!("{:.1}", c.offset_ms),
+                rtt_ms = format!("{:.1}", c.rtt_ms),
+                "clock vs OKX"
+            );
             Some(c.offset_ms)
         }
         Err(e) => {
@@ -87,7 +91,12 @@ pub async fn start(
     let mut chosen: Vec<Instrument> = if explicit.is_empty() {
         let all: Vec<(Instrument, f64)> = swaps
             .iter()
-            .map(|i| (i.clone(), vols.get(i.id.symbol.as_str()).copied().unwrap_or(0.0)))
+            .map(|i| {
+                (
+                    i.clone(),
+                    vols.get(i.id.symbol.as_str()).copied().unwrap_or(0.0),
+                )
+            })
             .collect();
         let sel = mm_scanner::universe::select_candidates(cfg, &all, count);
         for (i, v) in &sel.chosen {

@@ -226,3 +226,30 @@ fn dump_snapshot() {
         std::fs::write(path, serde_json::to_string_pretty(&s).unwrap()).unwrap();
     }
 }
+
+#[test]
+fn silent_feed_pulls_quotes() {
+    let mut h = Harness::new(cfg());
+    h.run(60);
+    assert!(
+        h.desk
+            .snapshot(h.now)
+            .pairs
+            .iter()
+            .any(|p| p.state == "QUOTING")
+    );
+    // Market data stops entirely; timers keep running.
+    for _ in 0..100 {
+        h.now = Nanos(h.now.0 + 10_000_000);
+        h.desk.on_timer(h.now);
+    }
+    let s = h.desk.snapshot(h.now);
+    for p in s.pairs.iter() {
+        assert_ne!(
+            p.state, "QUOTING",
+            "{} still quoting on a silent feed",
+            p.inst
+        );
+    }
+    assert!(s.events.iter().any(|e| e.source == "stale_book"));
+}

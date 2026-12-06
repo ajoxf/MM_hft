@@ -188,12 +188,7 @@ fn set(m: &Mutex<Value>, v: Value) {
 }
 
 /// Startup (brief §5.7): cancel everything on the account, reconcile, then quote.
-pub fn startup<V: ExecVenue>(
-    desk: &mut Desk,
-    venue: &mut V,
-    io: &LoopIo,
-    clock_offset_ms: f64,
-) {
+pub fn startup<V: ExecVenue>(desk: &mut Desk, venue: &mut V, io: &LoopIo, clock_offset_ms: f64) {
     let now = now_wall();
     desk.set_clock_offset_ms(clock_offset_ms, now);
     venue.cancel_all_now(now);
