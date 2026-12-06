@@ -22,16 +22,19 @@ okx:
     # Refreshed from the API at startup; an alert fires if the API disagrees with this file.
     vip_tier: 4
     swap: { maker_bps: 0.8, taker_bps: 2.7 }   # Group 1 perpetuals
-    # OKX (UAE site, okx.com/en-ae/fees) futures tiers, read 2026-12-06 from the operator's screenshot.
-    # Thresholds are in AED (1 USD = 3.6725 AED); tier = assets OR 30-day futures volume, updated daily.
-    #   tier   assets AED >    30d vol AED >   maker    taker
-    #   VIP4   20,000,000      720,000,000     0.0080%  0.0270%   <- current
-    #   VIP5   75,000,000      2,160,000,000   0.0050%  0.0260%
-    #   VIP6   180,000,000     3,600,000,000   0.0000%  0.0250%
-    #   VIP7   360,000,000     5,400,000,000  -0.0010%  0.0230%
-    #   VIP8   900,000,000     7,200,000,000  -0.0025%  0.0200%
-    #   VIP9   1,800,000,000   72,000,000,000 -0.0050%  0.0150%
     # The P&L model must work on spread income alone; a rebate tier is upside, never a reason to quote.
+    # OKX (UAE site, okx.com/en-ae/fees) futures tiers, read 2026-12-06 from the operator's screenshot.
+    # Tier = assets OR 30-day futures volume above the threshold, re-evaluated daily by OKX.
+    # Used only by the dashboard's Fee Tier panel (information); quoting always uses the API rate.
+    tier_currency: AED
+    tier_fx_per_usd: 3.6725
+    swap_tiers:
+      - { tier: 4, assets: 20000000,   volume_30d: 720000000,   maker_bps: 0.8,   taker_bps: 2.7 }
+      - { tier: 5, assets: 75000000,   volume_30d: 2160000000,  maker_bps: 0.5,   taker_bps: 2.6 }
+      - { tier: 6, assets: 180000000,  volume_30d: 3600000000,  maker_bps: 0.0,   taker_bps: 2.5 }
+      - { tier: 7, assets: 360000000,  volume_30d: 5400000000,  maker_bps: -0.1,  taker_bps: 2.3 }
+      - { tier: 8, assets: 900000000,  volume_30d: 7200000000,  maker_bps: -0.25, taker_bps: 2.0 }
+      - { tier: 9, assets: 1800000000, volume_30d: 72000000000, maker_bps: -0.5,  taker_bps: 1.5 }
     spot: { maker_bps: 3.0, taker_bps: 4.5 }   # Group 1 spot
   rate_limits:
     # Place / cancel / amend: per instrument. The OMS refuses locally when empty.

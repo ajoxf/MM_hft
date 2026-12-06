@@ -11,6 +11,12 @@ publish.workspace = true
 mm-core.workspace = true
 zstd.workspace = true
 thiserror.workspace = true
+mm-analytics.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+chrono.workspace = true
 
 [lints]
 workspace = true

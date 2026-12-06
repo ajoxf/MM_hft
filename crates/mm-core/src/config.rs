@@ -243,6 +243,24 @@ pub struct OkxFees {
     pub vip_tier: u32,
     pub swap: FeePair,
     pub spot: FeePair,
+    /// Thresholds are published in this currency (AED on okx.com/en-ae).
+    pub tier_currency: String,
+    /// Units of `tier_currency` per USD.
+    pub tier_fx_per_usd: f64,
+    /// Futures (swap) VIP ladder, ascending.
+    pub swap_tiers: Vec<FeeTier>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeeTier {
+    pub tier: u32,
+    /// Asset balance threshold, in `tier_currency`.
+    pub assets: f64,
+    /// 30-day volume threshold, in `tier_currency`.
+    pub volume_30d: f64,
+    pub maker_bps: f64,
+    pub taker_bps: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
