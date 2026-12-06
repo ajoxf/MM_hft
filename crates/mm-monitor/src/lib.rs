@@ -1,7 +1,8 @@
 //! Trading monitor: axum server for the Dashboard, Analysis, Settings and Order Tests pages, REST +
 //! WebSocket, AI analyzer, AI health monitor and Telegram (§7). Never bound to a public interface.
 //!
-//! Status: Phase 0 skeleton. Module bodies arrive in the phase that needs them (brief §6).
+//! Status: server, WebSocket and REST API are live; AI, Telegram and the order-test runner are
+//! wired in later steps (they report themselves disabled until then).
 
 pub mod ai_analyzer;
 pub mod ai_health;

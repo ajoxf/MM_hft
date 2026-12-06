@@ -274,6 +274,7 @@ pub fn analysis(
     }
     // Net by hour of day (round trips closed in that UTC hour).
     let mut hourly = vec![0.0f64; 24];
+    let mut hourly_n = [0u32; 24];
     {
         let mut st = c.prepare(
             "SELECT closed_ns, net FROM round_trips WHERE source=?1 AND closed_ns>=?2 AND closed_ns<?3 AND inst LIKE ?4",
@@ -285,23 +286,27 @@ pub fn analysis(
             let (ts, n) = row?;
             let h = (ts.rem_euclid(NS_PER_DAY) / 3_600_000_000_000) as usize;
             hourly[h.min(23)] += n;
+            hourly_n[h.min(23)] += 1;
         }
     }
     let takeaway = {
-        let (bi, bv) =
-            hourly.iter().enumerate().fold(
-                (0, f64::MIN),
-                |a, (i, v)| if *v > a.1 { (i, *v) } else { a },
-            );
-        let (wi, wv) =
-            hourly.iter().enumerate().fold(
-                (0, f64::MAX),
-                |a, (i, v)| if *v < a.1 { (i, *v) } else { a },
-            );
-        if hourly.iter().all(|v| *v == 0.0) {
-            "No closed round trips in the period.".to_owned()
-        } else {
-            format!("Best hour {bi:02}:00 UTC ({bv:+.2} USD); worst {wi:02}:00 UTC ({wv:+.2} USD).")
+        // Only hours that closed at least one round trip compete for best/worst.
+        let active: Vec<(usize, f64)> = hourly
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(h, _)| hourly_n[*h] > 0)
+            .collect();
+        let best = active.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1));
+        let worst = active.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1));
+        match (best, worst) {
+            (Some((bi, bv)), Some((wi, wv))) if active.len() > 1 => format!(
+                "Best hour {bi:02}:00 UTC ({bv:+.2} USD); worst {wi:02}:00 UTC ({wv:+.2} USD)."
+            ),
+            (Some((bi, bv)), _) => {
+                format!("Only {bi:02}:00 UTC has closed round trips so far ({bv:+.2} USD).")
+            }
+            _ => "No closed round trips in the period.".to_owned(),
         }
     };
     let daily = daily_pnl(c, f)?
@@ -447,6 +452,39 @@ pub fn volume(
         params![source, from_ns, to_ns],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
+}
+
+/// Newest AI insights for the panel.
+pub fn ai_insights(c: &Connection, limit: i64) -> rusqlite::Result<Value> {
+    let mut st = c.prepare(
+        "SELECT id, ts_ns, kind, confidence, finding, recommendation, applicable, status FROM ai_insights
+         WHERE status = 'new' ORDER BY ts_ns DESC LIMIT ?1",
+    )?;
+    let rows = st
+        .query_map(params![limit.clamp(1, 500)], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?, "ts_ms": r.get::<_, i64>(1)? / 1_000_000,
+                "type": r.get::<_, String>(2)?, "confidence": r.get::<_, Option<f64>>(3)?,
+                "finding": r.get::<_, Option<String>>(4)?, "recommendation": r.get::<_, Option<String>>(5)?,
+                "applicable": r.get::<_, i64>(6)? != 0, "status": r.get::<_, String>(7)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Value::Array(rows))
+}
+
+/// Record the operator's decision on an insight (short-lived write connection).
+pub fn set_ai_insight_status(
+    path: &std::path::Path,
+    id: i64,
+    status: &str,
+) -> Result<bool, crate::journal::JournalError> {
+    let c = crate::journal::open(path)?;
+    let n = c.execute(
+        "UPDATE ai_insights SET status = ?1 WHERE id = ?2",
+        params![status, id],
+    )?;
+    Ok(n > 0)
 }
 
 #[cfg(test)]

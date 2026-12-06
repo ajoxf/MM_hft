@@ -1,10 +1,39 @@
-//! The trading process. Phase 0: loads and validates configuration and enforces the live
-//! gate, then exits. The engine loop (brief §2.1) arrives in Phase 2.
+//! The trading process.
+//!
+//! * `paper` (default): the desk trades the paper exchange (queue-model fills). Market data
+//!   comes from the synthetic market (`--market synthetic`, deterministic, no network).
+//! * `live`: refused until the OKX order path has passed the demo order-test suite; needs
+//!   `mode: live` and `MM_LIVE_CONFIRM=yes` in any case.
+//! * `record`: served by `mm-recorder`.
+//!
+//! The monitor (Dashboard, Analysis, Settings, Order Tests) is served on the loopback address
+//! in `monitor.bind` while the engine runs.
+
+mod core;
+mod paper;
 
 use anyhow::{Context, Result, bail};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+use mm_core::Nanos;
 use mm_core::config::{Config, Mode};
+use mm_desk::Desk;
+use mm_exchange::sim::SimExchange;
+use mm_exchange::sim::synthetic::Synthetic;
+use mm_monitor::server::{AppCfg, EngineLink};
+use mm_storage::intent::IntentLog;
+use mm_storage::journal::{self, JournalWriter};
+use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+
+#[derive(Clone, Copy, Debug, ValueEnum, PartialEq)]
+enum Market {
+    /// Deterministic synthetic alt-coin market (config `sim.synthetic`).
+    Synthetic,
+}
 
 #[derive(Parser, Debug)]
 #[command(version, about = "MM_hft trading engine")]
@@ -15,6 +44,27 @@ struct Args {
     /// Validate configuration and exit.
     #[arg(long)]
     check_config: bool,
+    /// Market data source in paper mode.
+    #[arg(long, value_enum, default_value = "synthetic")]
+    market: Market,
+    /// SQLite journal (fills, round trips, risk events, P&L).
+    #[arg(long, default_value = "data/journal.sqlite")]
+    db: PathBuf,
+    /// Directory for the order-intent write-ahead log.
+    #[arg(long, default_value = "data/intents")]
+    intents: PathBuf,
+    /// Monitor templates and static files.
+    #[arg(long, default_value = "crates/mm-monitor/assets")]
+    assets: PathBuf,
+    /// Directory for daily log files.
+    #[arg(long, default_value = "logs")]
+    logs: PathBuf,
+    /// Stop after this many seconds (smoke tests). Default: run until Ctrl-C / SIGTERM.
+    #[arg(long)]
+    duration_secs: Option<u64>,
+    /// Do not start the monitor web server.
+    #[arg(long)]
+    no_monitor: bool,
 }
 
 fn main() -> Result<()> {
@@ -36,8 +86,176 @@ fn main() -> Result<()> {
     if args.check_config {
         return Ok(());
     }
-    if cfg.mode == Mode::Record {
-        bail!("record mode is served by the mm-recorder binary");
+    match cfg.mode {
+        Mode::Record => bail!("record mode is served by the mm-recorder binary"),
+        Mode::Live => bail!(
+            "live trading is not enabled in this build: the OKX order path must first pass the \
+             order-test suite on OKX demo (docs/10_OKX_TRADING.md). Use mode: paper."
+        ),
+        Mode::Paper => {}
     }
-    bail!("the trading engine is not built yet (Status: Phase 0). Use mm-recorder to collect data.")
+    let _log_guard = init_logging(&args.logs)?;
+    run_paper(args, cfg)
+}
+
+fn init_logging(dir: &std::path::Path) -> Result<tracing_appender::non_blocking::WorkerGuard> {
+    use tracing_subscriber::prelude::*;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let file = tracing_appender::rolling::daily(dir, "engine.log");
+    let (nb, guard) = tracing_appender::non_blocking(file);
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(tracing_subscriber::fmt::layer().json().with_writer(nb))
+        .try_init()
+        .context("installing the log subscriber")?;
+    Ok(guard)
+}
+
+fn run_paper(args: Args, cfg: Config) -> Result<()> {
+    let now = Nanos(
+        chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .context("system clock out of range")?,
+    );
+    let source = "paper";
+    // Journal + loss budget carried over from earlier paper runs.
+    let carried = {
+        let c = journal::open(&args.db).context("opening the journal")?;
+        journal::carried_pnl(&c, source).context("reading carried P&L")?
+    };
+    let cfg_json = serde_json::to_string(&cfg).context("serialising config")?;
+    let (writer, jtx) =
+        JournalWriter::start(&args.db, source, now.0, &cfg_json, 65_536).context("journal")?;
+    let intents = IntentLog::new(&args.intents).context("intent log")?;
+    tracing::info!(db = %args.db.display(), run = writer.run_id, carried_pnl = carried, "journal open");
+
+    // Market + venue.
+    let Market::Synthetic = args.market;
+    let syn = Synthetic::new(&cfg.sim.synthetic, cfg.sim.seed, now)
+        .context("synthetic market config is invalid")?;
+    let mut sim = SimExchange::new(
+        cfg.sim.latency_ms,
+        cfg.venues.okx.fees.swap.maker_bps,
+        cfg.venues.okx.fees.swap.taker_bps,
+    );
+    let epoch_ms = u64::try_from(now.0 / 1_000_000).unwrap_or(0);
+    let mut desk = Desk::new(cfg.clone(), source, epoch_ms, carried, now);
+    for i in syn.instruments() {
+        sim.add_instrument(i.clone());
+        desk.add_pair(i, true);
+    }
+    let mut market = paper::SyntheticSource(syn);
+    let mut venue = paper::SimVenue(sim);
+
+    // Shared with the monitor.
+    let first = serde_json::to_value(desk.snapshot(now)).unwrap_or(Value::Null);
+    let (snap_tx, snap_rx) = watch::channel(Arc::new(first));
+    let (cmd_tx, cmd_rx) = mpsc::channel(64);
+    let kill_flag = Arc::new(AtomicBool::new(false));
+    let reconcile = Arc::new(Mutex::new(json!({"last_run_ms": null, "rows": []})));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let (sd_tx, sd_rx) = watch::channel(false);
+
+    let mut io = core::LoopIo {
+        snap_tx,
+        cmd_rx,
+        kill_flag: kill_flag.clone(),
+        reconcile: reconcile.clone(),
+        shutdown: shutdown.clone(),
+        journal: jtx,
+        intents,
+    };
+    let loop_cfg = core::LoopCfg {
+        step: Duration::from_millis(cfg.sim.synthetic.step_ms.max(1)),
+        snapshot_every_ms: i64::from(1000 / cfg.monitor.snapshot_hz.max(1)),
+        reconcile_every_ms: i64::try_from(cfg.engine.reconcile_secs * 1000).unwrap_or(5000),
+        pnl_every_ms: 10_000,
+        duration: args.duration_secs.map(Duration::from_secs),
+    };
+
+    let engine = std::thread::Builder::new()
+        .name("engine".into())
+        .spawn(move || {
+            core::startup(&mut desk, &mut venue, &io);
+            let net = core::run(&mut desk, &mut market, &mut venue, &mut io, &loop_cfg);
+            drop(io); // closes the journal sender so the writer can finish
+            net
+        })
+        .context("spawning the engine thread")?;
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .context("building the tokio runtime")?;
+    let ai = match std::env::var("ANTHROPIC_API_KEY") {
+        Ok(k) if !k.is_empty() => (false, "AI analyzer not running in this build".to_owned()),
+        _ => (false, "ANTHROPIC_API_KEY is not set".to_owned()),
+    };
+    let app = AppCfg {
+        assets_dir: args.assets.clone(),
+        db_path: args.db.clone(),
+        config_dir: args.config.clone(),
+        source: source.to_owned(),
+        build: env!("CARGO_PKG_VERSION").to_owned(),
+        region: std::env::var("MM_REGION").unwrap_or_else(|_| "local".into()),
+        ai,
+    };
+    let link = EngineLink {
+        snapshot: snap_rx,
+        cmd: cmd_tx,
+        kill_flag,
+        kill_hook: None,
+        reconcile,
+        tests: None,
+    };
+    let cfg_arc = Arc::new(cfg);
+    let no_monitor = args.no_monitor;
+    let sd_flag = shutdown.clone();
+    rt.block_on(async move {
+        let monitor = if no_monitor {
+            None
+        } else {
+            let (c, s) = (cfg_arc.clone(), sd_rx.clone());
+            Some(tokio::spawn(async move {
+                if let Err(e) = mm_monitor::server::serve(c, app, link, s).await {
+                    tracing::error!(error = %e, "monitor stopped");
+                }
+            }))
+        };
+        // Wait for Ctrl-C / SIGTERM, or the engine finishing on its own (duration).
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        loop {
+            tokio::select! {
+                r = tokio::signal::ctrl_c() => {
+                    if let Err(e) = r { tracing::error!(error = %e, "signal handler"); }
+                    break;
+                }
+                _ = async { match term.as_mut() { Some(t) => { t.recv().await; } None => std::future::pending::<()>().await } } => break,
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                    if engine.is_finished() { break; }
+                }
+            }
+        }
+        tracing::warn!("shutting down: cancelling all orders");
+        sd_flag.store(true, Ordering::SeqCst);
+        if sd_tx.send(true).is_err() {
+            tracing::debug!("no shutdown listeners");
+        }
+        if let Some(m) = monitor
+            && tokio::time::timeout(Duration::from_secs(5), m).await.is_err()
+        {
+            tracing::warn!("monitor did not stop within 5 s");
+        }
+        engine
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("engine thread panicked"))
+    .and_then(|net| {
+        println!("session net P&L: {net:+.2} USD");
+        writer.join().context("journal writer")
+    })
 }

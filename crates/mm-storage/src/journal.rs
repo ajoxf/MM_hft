@@ -124,6 +124,16 @@ pub fn open(path: &Path) -> Result<Connection, JournalError> {
     Ok(c)
 }
 
+/// Read-only connection for the monitor (never blocks the writer for long).
+pub fn open_read(path: &Path) -> Result<Connection, JournalError> {
+    let c = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    c.busy_timeout(Duration::from_secs(2))?;
+    Ok(c)
+}
+
 /// Net P&L of earlier runs of `source` (for the cumulative loss budget).
 pub fn carried_pnl(c: &Connection, source: &str) -> Result<f64, JournalError> {
     Ok(c.query_row(

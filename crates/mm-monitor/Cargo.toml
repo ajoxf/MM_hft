@@ -9,6 +9,16 @@ publish.workspace = true
 
 [dependencies]
 mm-core.workspace = true
+mm-desk.workspace = true
+mm-storage.workspace = true
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+minijinja.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

@@ -5,3 +5,6 @@ pub mod analysis;
 pub mod intent;
 pub mod journal;
 pub mod tick;
+
+/// Re-exported so readers need not depend on rusqlite directly.
+pub use rusqlite::Connection;
