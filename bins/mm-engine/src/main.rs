@@ -10,6 +10,7 @@
 //! in `monitor.bind` while the engine runs.
 
 mod core;
+mod okx_market;
 mod paper;
 
 use anyhow::{Context, Result, bail};
@@ -33,6 +34,8 @@ use tokio::sync::{mpsc, watch};
 enum Market {
     /// Deterministic synthetic alt-coin market (config `sim.synthetic`).
     Synthetic,
+    /// Live OKX public data (books + trades) with Binance/Bybit references; fills simulated.
+    Okx,
 }
 
 #[derive(Parser, Debug)]
@@ -47,6 +50,12 @@ struct Args {
     /// Market data source in paper mode.
     #[arg(long, value_enum, default_value = "synthetic")]
     market: Market,
+    /// With `--market okx`: explicit OKX instIds (comma-separated) instead of auto-selection.
+    #[arg(long, value_delimiter = ',')]
+    inst: Vec<String>,
+    /// With `--market okx`: number of auto-selected pairs.
+    #[arg(long, default_value_t = 8)]
+    pairs: usize,
     /// SQLite journal (fills, round trips, risk events, P&L).
     #[arg(long, default_value = "data/journal.sqlite")]
     db: PathBuf,
@@ -121,6 +130,12 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
             .context("system clock out of range")?,
     );
     let source = "paper";
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .context("building the tokio runtime")?;
+    let (sd_tx, sd_rx) = watch::channel(false);
     // Journal + loss budget carried over from earlier paper runs.
     let carried = {
         let c = journal::open(&args.db).context("opening the journal")?;
@@ -133,9 +148,6 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
     tracing::info!(db = %args.db.display(), run = writer.run_id, carried_pnl = carried, "journal open");
 
     // Market + venue.
-    let Market::Synthetic = args.market;
-    let syn = Synthetic::new(&cfg.sim.synthetic, cfg.sim.seed, now)
-        .context("synthetic market config is invalid")?;
     let mut sim = SimExchange::new(
         cfg.sim.latency_ms,
         cfg.venues.okx.fees.swap.maker_bps,
@@ -143,11 +155,30 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
     );
     let epoch_ms = u64::try_from(now.0 / 1_000_000).unwrap_or(0);
     let mut desk = Desk::new(cfg.clone(), source, epoch_ms, carried, now);
-    for i in syn.instruments() {
-        sim.add_instrument(i.clone());
-        desk.add_pair(i, true);
-    }
-    let mut market = paper::SyntheticSource(syn);
+    let mut clock_offset = 0.0;
+    let market: Box<dyn core::MarketSource + Send> = match args.market {
+        Market::Synthetic => {
+            let syn = Synthetic::new(&cfg.sim.synthetic, cfg.sim.seed, now)
+                .context("synthetic market config is invalid")?;
+            for i in syn.instruments() {
+                sim.add_instrument(i.clone());
+                desk.add_pair(i, true);
+            }
+            Box::new(paper::SyntheticSource(syn))
+        }
+        Market::Okx => {
+            let m = rt
+                .block_on(okx_market::start(&cfg, &args.inst, args.pairs, sd_rx.clone()))
+                .context("starting OKX market data")?;
+            for i in &m.instruments {
+                sim.add_instrument(i.clone());
+                desk.add_pair(i.clone(), m.has_ref.contains(&i.id.symbol));
+            }
+            clock_offset = m.clock_offset_ms.unwrap_or(0.0);
+            Box::new(m)
+        }
+    };
+    let mut market = market;
     let mut venue = paper::SimVenue(sim);
 
     // Shared with the monitor.
@@ -157,7 +188,6 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
     let kill_flag = Arc::new(AtomicBool::new(false));
     let reconcile = Arc::new(Mutex::new(json!({"last_run_ms": null, "rows": []})));
     let shutdown = Arc::new(AtomicBool::new(false));
-    let (sd_tx, sd_rx) = watch::channel(false);
 
     let mut io = core::LoopIo {
         snap_tx,
@@ -179,18 +209,13 @@ fn run_paper(args: Args, cfg: Config) -> Result<()> {
     let engine = std::thread::Builder::new()
         .name("engine".into())
         .spawn(move || {
-            core::startup(&mut desk, &mut venue, &io);
+            core::startup(&mut desk, &mut venue, &io, clock_offset);
             let net = core::run(&mut desk, &mut market, &mut venue, &mut io, &loop_cfg);
             drop(io); // closes the journal sender so the writer can finish
             net
         })
         .context("spawning the engine thread")?;
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .context("building the tokio runtime")?;
     let ai = match std::env::var("ANTHROPIC_API_KEY") {
         Ok(k) if !k.is_empty() => (false, "AI analyzer not running in this build".to_owned()),
         _ => (false, "ANTHROPIC_API_KEY is not set".to_owned()),

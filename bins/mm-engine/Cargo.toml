@@ -15,6 +15,7 @@ path = "src/main.rs"
 mm-core.workspace = true
 mm-desk.workspace = true
 mm-exchange.workspace = true
+mm-scanner.workspace = true
 mm-monitor.workspace = true
 mm-risk.workspace = true
 mm-storage.workspace = true

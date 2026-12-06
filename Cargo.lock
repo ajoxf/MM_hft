@@ -1290,6 +1290,7 @@ dependencies = [
  "mm-exchange",
  "mm-monitor",
  "mm-risk",
+ "mm-scanner",
  "mm-storage",
  "serde_json",
  "tokio",

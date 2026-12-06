@@ -3,7 +3,7 @@
 //! through the venue after being written to the intent log. The monitor talks to the loop
 //! through a bounded command channel, a kill flag and a snapshot watch.
 
-use mm_core::{AccountState, ExecEvent, MarketEvent, Nanos, OrderAction};
+use mm_core::{AccountState, ExecEvent, InstrumentId, MarketEvent, Nanos, OrderAction};
 use mm_desk::{Command, Desk, JournalEntry};
 use mm_monitor::server::CmdReq;
 use mm_storage::intent::IntentLog;
@@ -15,9 +15,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
+impl<T: MarketSource + ?Sized> MarketSource for Box<T> {
+    fn poll(&mut self, now: Nanos, out: &mut Vec<MarketEvent>) {
+        (**self).poll(now, out);
+    }
+    fn resync(&mut self, inst: InstrumentId) {
+        (**self).resync(inst);
+    }
+}
+
 pub trait MarketSource {
     /// Append every market event that has arrived up to `now`.
     fn poll(&mut self, now: Nanos, out: &mut Vec<MarketEvent>);
+    /// The desk found a book gap: ask the feed for a fresh snapshot.
+    fn resync(&mut self, _inst: InstrumentId) {}
 }
 
 pub trait ExecVenue {
@@ -177,9 +188,14 @@ fn set(m: &Mutex<Value>, v: Value) {
 }
 
 /// Startup (brief §5.7): cancel everything on the account, reconcile, then quote.
-pub fn startup<V: ExecVenue>(desk: &mut Desk, venue: &mut V, io: &LoopIo) {
+pub fn startup<V: ExecVenue>(
+    desk: &mut Desk,
+    venue: &mut V,
+    io: &LoopIo,
+    clock_offset_ms: f64,
+) {
     let now = now_wall();
-    desk.set_clock_offset_ms(0.0, now);
+    desk.set_clock_offset_ms(clock_offset_ms, now);
     venue.cancel_all_now(now);
     if let Some(st) = venue.account_state(now) {
         desk.reconcile(&st, now);
@@ -189,7 +205,7 @@ pub fn startup<V: ExecVenue>(desk: &mut Desk, venue: &mut V, io: &LoopIo) {
 }
 
 /// Run until shutdown (or `cfg.duration`). Returns the final net P&L of the session.
-pub fn run<M: MarketSource, V: ExecVenue>(
+pub fn run<M: MarketSource + ?Sized, V: ExecVenue>(
     desk: &mut Desk,
     market: &mut M,
     venue: &mut V,
@@ -204,6 +220,7 @@ pub fn run<M: MarketSource, V: ExecVenue>(
     let mut ex: Vec<ExecEvent> = Vec::with_capacity(256);
     let mut acts: Vec<OrderAction> = Vec::with_capacity(256);
     let mut jr: Vec<JournalEntry> = Vec::with_capacity(256);
+    let mut resync: Vec<InstrumentId> = Vec::with_capacity(16);
     let mut pump = JournalPump {
         q: VecDeque::new(),
         dropped: 0,
@@ -232,6 +249,11 @@ pub fn run<M: MarketSource, V: ExecVenue>(
         for e in &md {
             venue.on_market(e);
             desk.on_market(e, now);
+        }
+        resync.clear();
+        desk.drain_resync(&mut resync);
+        for i in &resync {
+            market.resync(*i);
         }
         // 3. Execution reports.
         ex.clear();
