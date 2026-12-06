@@ -99,14 +99,19 @@ The recorder needs no API keys. On the Tokyo host:
 ./target/release/mm-recorder record --config config
 ```
 
-It auto-selects 50 candidate USDT perpetuals (live, not a major, not top-20 by volume,
-24 h volume $2M–$200M), maps each to its Binance and Bybit reference symbol, and writes raw
+It auto-selects 50 candidate USDT perpetuals (crypto only, live, not a major, not top-20 by
+volume, 24 h volume $2M–$200M), maps each to its Binance and Bybit reference symbol, and writes raw
 messages to `data/ticks/<venue>/<date>/<venue>-<date>T<hour>.mmt.zst`. Every 60 s it logs
 message rates, sequence gaps and resyncs. To review one pair's book afterwards:
 
 ```bash
 ./target/release/mm-recorder stats --data data --inst ARB-USDT-SWAP
 ```
+
+`stats` prints spread percentiles, depth within ±10 bps in USD, update and trade rates,
+exchange-to-receive latency and data quality (gaps, parse errors, % of time the book was live).
+Budget about 4.4 GB/day of disk for 50 instruments. Binance and Bybit refuse some regions
+(HTTP 451/403); the recorder then records OKX only and says so in the log.
 
 ## Next step
 

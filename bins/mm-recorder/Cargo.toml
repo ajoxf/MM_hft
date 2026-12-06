@@ -1,12 +1,30 @@
 [package]
 name = "mm-recorder"
+description = "Records OKX public books + trades and Binance/Bybit reference data to zstd tick files"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "mm-recorder"
+path = "src/main.rs"
+
 [dependencies]
+mm-core.workspace = true
+mm-book.workspace = true
+mm-exchange.workspace = true
+mm-storage.workspace = true
+mm-scanner.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
 
 [lints]
 workspace = true

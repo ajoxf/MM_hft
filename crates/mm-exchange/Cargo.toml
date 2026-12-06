@@ -1,5 +1,6 @@
 [package]
 name = "mm-exchange"
+description = "Venue connectors: OKX (public data now, trading in Phase 2), Binance/Bybit public reference feeds, Sim"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +9,15 @@ publish.workspace = true
 
 [dependencies]
 mm-core.workspace = true
+mm-book.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

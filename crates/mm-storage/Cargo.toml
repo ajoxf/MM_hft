@@ -1,5 +1,6 @@
 [package]
 name = "mm-storage"
+description = "Append-only zstd tick files for research and replay; SQLite journals (Phase 2)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 mm-core.workspace = true
+zstd.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true
