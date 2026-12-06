@@ -72,6 +72,8 @@ pub struct AppCfg {
     pub region: String,
     /// (enabled, reason) for the AI panel.
     pub ai: (bool, String),
+    /// The `.env` file the Exchanges page tests and writes keys to.
+    pub env_path: PathBuf,
 }
 
 /// Static files by name: (content type, bytes).
@@ -84,6 +86,7 @@ pub struct AppState {
     pub snapshot_hz: u32,
     templates: minijinja::Environment<'static>,
     statics: Statics,
+    conn: Arc<crate::connectivity::Connectivity>,
     shutdown: watch::Receiver<bool>,
 }
 
@@ -154,9 +157,14 @@ pub fn router(
 ) -> Result<Router, MonitorError> {
     let (templates, statics) = load_assets(&app.assets_dir)?;
     let snapshot_hz = cfg.monitor.snapshot_hz;
+    let conn = Arc::new(crate::connectivity::Connectivity::new(
+        cfg.clone(),
+        app.env_path.clone(),
+    ));
     let st = Arc::new(AppState {
         cfg,
         app,
+        conn,
         link,
         snapshot_hz,
         templates,
@@ -168,6 +176,10 @@ pub fn router(
         .route("/analysis", get(page_analysis))
         .route("/settings", get(page_settings))
         .route("/tests", get(page_tests))
+        .route("/exchanges", get(page_exchanges))
+        .route("/api/exchanges", get(exchanges_list))
+        .route("/api/exchanges/{id}/test", post(exchange_test))
+        .route("/api/exchanges/{id}/save", post(exchange_save))
         .route("/static/{name}", get(static_file))
         .route("/ws", get(live_ws::ws_handler))
         .route("/api/engine/status", get(engine_status))
@@ -258,6 +270,45 @@ async fn page_settings(State(st): State<Arc<AppState>>) -> Response {
 }
 async fn page_tests(State(st): State<Arc<AppState>>) -> Response {
     render(&st, "tests", "tests.html")
+}
+async fn page_exchanges(State(st): State<Arc<AppState>>) -> Response {
+    render(&st, "exchanges", "exchanges.html")
+}
+
+// ---------------------------------------------------------------- exchanges (connectivity)
+
+/// Form values from the Exchanges page, by env-variable name. Absent body = use saved values.
+#[derive(serde::Deserialize, Default)]
+struct KeyBody {
+    #[serde(default)]
+    values: HashMap<String, String>,
+}
+
+async fn exchanges_list(State(st): State<Arc<AppState>>) -> Response {
+    axum::Json(st.conn.list()).into_response()
+}
+
+async fn exchange_test(
+    State(st): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+    body: Option<axum::Json<KeyBody>>,
+) -> Response {
+    let b = body.map(|j| j.0).unwrap_or_default();
+    axum::Json(st.conn.test(&id, &b.values).await).into_response()
+}
+
+async fn exchange_save(
+    State(st): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+    axum::Json(b): axum::Json<KeyBody>,
+) -> Response {
+    let r = st.conn.save(&id, &b.values).await;
+    let code = if r["ok"] == serde_json::json!(true) {
+        StatusCode::OK
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    (code, axum::Json(r)).into_response()
 }
 
 async fn static_file(State(st): State<Arc<AppState>>, UrlPath(name): UrlPath<String>) -> Response {

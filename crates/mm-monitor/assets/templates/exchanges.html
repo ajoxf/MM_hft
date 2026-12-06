@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }} · Exchanges{% endblock %}
+{% block toolbar %}
+<button id="x-testall" class="tbtn wide" title="Test every connection that is set up"><span class="ic">&gt;&gt;</span>Test all</button>
+<button id="x-refresh" class="tbtn" title="Reload"><span class="ic">@</span>Refresh</button>
+{% endblock %}
+{% block content %}
+<div class="area">
+<div class="row">
+  <div class="dock c4">
+    <section class="panel"><div class="ptitle">Overview<span class="right" id="x-verdict"></span></div><div class="pbody" id="x-sum"></div></section>
+    <section class="panel"><div class="ptitle">How this page works</div>
+      <div class="howto">
+        <p><b>Test</b> checks a connection right now and says in plain words what is wrong and how to fix it.</p>
+        <p><b>Test &amp; save</b> tests the key you typed and saves it only if the test passes. Keys are stored in the <span class="mono">.env</span> file on this server, never in the database or the logs, and are never shown again (only the first and last 4 characters).</p>
+        <p>An OKX key that can <b class="st-bad">withdraw</b> is refused. Create it on OKX with <b>Read + Trade</b> only and whitelist this server's IP address.</p>
+        <p>The running engine keeps the keys it started with: <b>restart the engine</b> after saving.</p>
+        <p class="muted" id="x-envfile"></p>
+      </div></section>
+  </div>
+  <div class="dock c8" id="x-cards"></div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/exchanges.js"></script>{% endblock %}

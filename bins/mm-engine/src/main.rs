@@ -293,6 +293,7 @@ fn run(args: Args, cfg: Config, live_allowed: bool) -> Result<()> {
         build: env!("CARGO_PKG_VERSION").to_owned(),
         region: std::env::var("MM_REGION").unwrap_or_else(|_| "local".into()),
         ai,
+        env_path: std::path::PathBuf::from(".env"),
     };
     let link = EngineLink {
         snapshot: snap_rx,

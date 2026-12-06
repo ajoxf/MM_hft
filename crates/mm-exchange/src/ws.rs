@@ -236,6 +236,23 @@ fn ws_proxy() -> Option<String> {
     std::env::var("MM_WS_PROXY").ok().filter(|s| !s.is_empty())
 }
 
+/// Connectivity check: open a WebSocket (honouring `MM_WS_PROXY`), close it, return the time
+/// the handshake took. Sends nothing else.
+pub async fn probe(url: &str, within: Duration) -> Result<Duration, String> {
+    let t0 = std::time::Instant::now();
+    match timeout(within, connect(url)).await {
+        Ok(Ok((mut ws, ()))) => {
+            let took = t0.elapsed();
+            if let Err(e) = ws.close(None).await {
+                debug!("probe close: {e}");
+            }
+            Ok(took)
+        }
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(format!("no answer within {} s", within.as_secs())),
+    }
+}
+
 async fn connect(url: &str) -> Result<(Ws, ()), String> {
     let Some(proxy) = ws_proxy() else {
         return tokio_tungstenite::connect_async_with_config(url, None, true)

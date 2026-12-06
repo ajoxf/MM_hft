@@ -22,7 +22,7 @@
     <a href="/api/round-trips/csv?source=live">Export round trips CSV (live)</a>
   </div></div>
   <div class="menu" tabindex="0"><span>View</span><div class="drop">
-    <a href="/">Dashboard</a><a href="/analysis">Analysis</a><a href="/settings">Settings</a><a href="/tests">Order Tests</a>
+    <a href="/">Dashboard</a><a href="/analysis">Analysis</a><a href="/settings">Settings</a><a href="/tests">Order Tests</a><a href="/exchanges">Exchanges</a>
   </div></div>
   <div class="menu" tabindex="0"><span>Trading</span><div class="drop">
     <button data-post="/api/quoting" data-body='{"on":true}' data-label="Quoting ON">Quoting ON</button>
@@ -62,6 +62,7 @@
     <a href="/analysis" class="{% if page == 'analysis' %}cur{% endif %}">Analysis</a>
     <a href="/settings" class="{% if page == 'settings' %}cur{% endif %}">Settings</a>
     <a href="/tests" class="{% if page == 'tests' %}cur{% endif %}">Order Tests</a>
+    <a href="/exchanges" class="{% if page == 'exchanges' %}cur{% endif %}">Exchanges</a>
   </div>
 </nav>
 <div class="toolbar">

@@ -6,6 +6,7 @@
 
 pub mod ai_analyzer;
 pub mod ai_health;
+pub mod connectivity;
 pub mod live_ws;
 pub mod order_tests;
 pub mod server;

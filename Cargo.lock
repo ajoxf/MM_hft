@@ -1331,10 +1331,13 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "dotenvy",
  "minijinja",
  "mm-core",
  "mm-desk",
+ "mm-exchange",
  "mm-storage",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror",

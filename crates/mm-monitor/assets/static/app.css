@@ -183,3 +183,9 @@ tr.hidden { display: none; }
 .toast { background: #fff; border: 1px solid var(--border); border-left: 4px solid var(--gain); padding: 6px 10px; max-width: 420px; box-shadow: 2px 2px 0 rgba(0,0,0,.15); }
 .toast.bad { border-left-color: var(--loss); }
 .tall .h-quotes { max-height: none; } .tall .h-exec { max-height: 520px; }
+
+/* exchanges */
+input.xin { height: 20px; width: 300px; border: 1px solid #98a1ac; background: #fff; padding: 0 4px; font-family: var(--mono); font-size: 12px; }
+#x-cards .panel { margin-bottom: 6px; }
+table.xkeys td { text-align: left; padding: 2px 6px; }
+table.xkeys td:first-child { width: 190px; color: var(--text2); }
