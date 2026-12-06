@@ -4,7 +4,7 @@
 //! rate-limit budget (OKX fill-ratio rules).
 
 use crate::quoter::{MAX_LEVELS, QuoteLevel};
-use mm_core::{ClOrdId, Px, Qty};
+use mm_core::{ClOrdId, Px, Qty, Side};
 
 /// One of our resting orders as the OMS sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,26 +28,40 @@ pub enum DiffOp {
         level: usize,
         cl_ord_id: ClOrdId,
     },
+    /// Size-only change: keeps queue priority on OKX.
     Amend {
         level: usize,
         cl_ord_id: ClOrdId,
         qty: Qty,
     },
+    /// Price change via amend: one request instead of cancel + new (priority is lost either way).
+    Reprice {
+        level: usize,
+        cl_ord_id: ClOrdId,
+        px: Px,
+        qty: Qty,
+    },
 }
+
+/// A resting order that has become too aggressive (bid above target, ask below) is a stale
+/// quote that faster traders can pick off: it is repriced at the tight threshold. One that has
+/// become too passive only costs fill probability, so it waits for this multiple.
+pub const SAFE_SIDE_MULT: i64 = 3;
 
 /// Size change that justifies an amend.
 pub const SIZE_CHANGE_FRAC: f64 = 0.25;
 
-/// Diff one side. `px_threshold_ticks` = requote fraction × half-spread, in ticks (≥ 1).
-/// Calls `emit` for each op; a price change emits Cancel then Place for the same level.
+/// Diff one side. `thresholds[level]` = requote fraction × that level's distance from the
+/// reservation price, in ticks (≥ 1). Calls `emit` for each op.
 pub fn diff_side(
     working: &[Option<WorkingQuote>; MAX_LEVELS],
     target: &[Option<QuoteLevel>; MAX_LEVELS],
-    px_threshold_ticks: i64,
+    side: Side,
+    thresholds: &[i64; MAX_LEVELS],
     mut emit: impl FnMut(DiffOp),
 ) {
-    let thr = px_threshold_ticks.max(1);
     for level in 0..MAX_LEVELS {
+        let thr = thresholds[level].max(1);
         match (working[level], target[level]) {
             (Some(w), _) if w.pending => {}
             (None, None) => {}
@@ -61,13 +75,17 @@ pub fn diff_side(
                 cl_ord_id: w.cl_ord_id,
             }),
             (Some(w), Some(t)) => {
-                if (t.px.0 - w.px.0).abs() >= thr {
-                    emit(DiffOp::Cancel {
+                // > 0: our order is more aggressive than the target (dangerous).
+                let too_aggressive = side.sign() * (w.px.0 - t.px.0);
+                let moved = if too_aggressive > 0 {
+                    too_aggressive >= thr
+                } else {
+                    -too_aggressive >= thr * SAFE_SIDE_MULT
+                };
+                if moved {
+                    emit(DiffOp::Reprice {
                         level,
                         cl_ord_id: w.cl_ord_id,
-                    });
-                    emit(DiffOp::Place {
-                        level,
                         px: t.px,
                         qty: t.qty,
                     });
@@ -111,7 +129,7 @@ mod tests {
         t: [Option<QuoteLevel>; MAX_LEVELS],
     ) -> Vec<DiffOp> {
         let mut v = Vec::new();
-        diff_side(&w, &t, 3, |op| v.push(op));
+        diff_side(&w, &t, Side::Buy, &[3; MAX_LEVELS], |op| v.push(op));
         v
     }
 
@@ -141,9 +159,14 @@ mod tests {
         let mut t = none;
         t[0] = tl(102, 11);
         assert!(run(w, t).is_empty());
-        // Big move: cancel + place.
+        // Target 3 ticks lower: our bid is too high (dangerous) → reprice.
+        t[0] = tl(97, 10);
+        assert!(matches!(run(w, t)[0], DiffOp::Reprice { px: Px(97), .. }));
+        // Target 3 ticks higher: we are merely too passive → wait for 9.
         t[0] = tl(103, 10);
-        assert_eq!(run(w, t).len(), 2);
+        assert!(run(w, t).is_empty());
+        t[0] = tl(109, 10);
+        assert_eq!(run(w, t).len(), 1);
         // Size −40%: amend.
         t[0] = tl(100, 6);
         assert!(matches!(run(w, t)[0], DiffOp::Amend { qty: Qty(6), .. }));

@@ -48,6 +48,8 @@ pub struct QuoteParams {
     pub size_ladder: [f64; MAX_LEVELS],
     pub quote_size_usd: f64,
     pub inventory_pull_frac: f64,
+    /// Largest notional per order (the risk gate's limit); level sizes are capped to it.
+    pub max_order_usd: f64,
 }
 
 impl QuoteParams {
@@ -67,6 +69,7 @@ impl QuoteParams {
             size_ladder: ladder,
             quote_size_usd: q.quote_size_usd,
             inventory_pull_frac: q.inventory_pull_frac,
+            max_order_usd: f64::INFINITY,
         }
     }
 }
@@ -135,7 +138,10 @@ pub fn compute_quotes(inst: &Instrument, p: &QuoteParams, i: &QuoteInputs) -> Qu
     let bpl = inst.base_per_lot_f64();
     for lvl in 0..p.levels.min(MAX_LEVELS) {
         let off = (delta + lvl as f64 * p.level_spacing_bps) / 1e4;
-        let want_base = p.quote_size_usd * p.size_ladder[lvl] * i.size_mult.max(0.0) / fv;
+        // Cap at 98% of the order limit: the ask's price sits above fair value.
+        let usd = (p.quote_size_usd * p.size_ladder[lvl] * i.size_mult.max(0.0))
+            .min(p.max_order_usd * 0.98);
+        let want_base = usd / fv;
         if i.allow_bid && !pull_bid {
             let mut px = inst.px_from_f64(r * (1.0 - off), Rounding::Down).ok();
             if let (Some(p0), Some(ba)) = (px, i.best_ask) {
@@ -220,6 +226,7 @@ mod tests {
             size_ladder: [1.0, 1.5, 2.0, 1.0, 1.0],
             quote_size_usd: 125.0,
             inventory_pull_frac: 0.7,
+            max_order_usd: 250.0,
         }
     }
 
@@ -248,7 +255,7 @@ mod tests {
         assert_eq!(q.bids[0].unwrap().px, Px(9997));
         assert_eq!(q.asks[0].unwrap().px, Px(10003));
         assert_eq!(q.bids[0].unwrap().qty, Qty(125));
-        assert_eq!(q.bids[2].unwrap().qty, Qty(250));
+        assert_eq!(q.bids[2].unwrap().qty, Qty(245)); // capped at 98% of the $250 max order
         assert!(q.bids[3].is_none());
         // Bid levels strictly descending, asks ascending.
         assert!(q.bids[1].unwrap().px < q.bids[0].unwrap().px);

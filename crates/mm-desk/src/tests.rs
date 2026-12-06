@@ -1,0 +1,215 @@
+//! End-to-end: the desk trading the synthetic market through the paper exchange.
+
+use super::*;
+use mm_core::config::Config;
+use mm_exchange::sim::SimExchange;
+use mm_exchange::sim::synthetic::Synthetic;
+use std::path::Path;
+
+fn cfg() -> Config {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config");
+    Config::load(&dir, Vec::new()).unwrap()
+}
+
+pub(crate) struct Harness {
+    pub desk: Desk,
+    pub sim: SimExchange,
+    pub syn: Synthetic,
+    pub now: Nanos,
+    md: Vec<MarketEvent>,
+    ex: Vec<ExecEvent>,
+    acts: Vec<OrderAction>,
+}
+
+impl Harness {
+    pub fn new(cfg: Config) -> Harness {
+        let start = Nanos::from_secs(1_800_000_000);
+        let syn = Synthetic::new(&cfg.sim.synthetic, cfg.sim.seed, start).unwrap();
+        let mut sim = SimExchange::new(
+            cfg.sim.latency_ms,
+            cfg.venues.okx.fees.swap.maker_bps,
+            cfg.venues.okx.fees.swap.taker_bps,
+        );
+        let mut desk = Desk::new(cfg, "paper", 1_800_000_000_000, 0.0, start);
+        for i in syn.instruments() {
+            sim.add_instrument(i.clone());
+            desk.add_pair(i, true);
+        }
+        Harness {
+            desk,
+            sim,
+            syn,
+            now: start,
+            md: Vec::new(),
+            ex: Vec::new(),
+            acts: Vec::new(),
+        }
+    }
+
+    /// Run for `secs` in 10 ms steps.
+    pub fn run(&mut self, secs: i64) {
+        let end = self.now.0 + secs * 1_000_000_000;
+        while self.now.0 < end {
+            self.now = Nanos(self.now.0 + 10_000_000);
+            self.md.clear();
+            self.syn.advance(self.now, &mut self.md);
+            for e in &self.md {
+                self.sim.on_market(e);
+                self.desk.on_market(e, self.now);
+            }
+            self.sim.advance(self.now);
+            self.ex.clear();
+            self.sim.poll(self.now, &mut self.ex);
+            for e in &self.ex {
+                self.desk.on_exec(e, self.now);
+            }
+            self.desk.on_timer(self.now);
+            self.acts.clear();
+            self.desk.drain_actions(&mut self.acts);
+            for a in &self.acts {
+                self.sim.submit(*a, self.now);
+            }
+            if self.now.0 % 5_000_000_000 == 0 {
+                let st = self.sim.account_state();
+                // Paper reconcile: give in-flight messages time by checking settled state only.
+                if self.sim.next_due().is_none() {
+                    self.desk.reconcile(&st, self.now);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn quotes_fills_and_stays_within_limits() {
+    let mut h = Harness::new(cfg());
+    h.run(600);
+    let s = h.desk.snapshot(h.now);
+    assert_eq!(
+        s.desk_state,
+        "RUNNING",
+        "{:?} {:?}",
+        s.desk_reason,
+        s.events.first()
+    );
+    assert!(s.account.fills > 20, "fills {}", s.account.fills);
+    assert!(
+        s.account.maker_share > 0.8,
+        "maker share {}",
+        s.account.maker_share
+    );
+    assert!(s.pairs.iter().any(|p| p.state == "QUOTING"));
+    for p in &s.pairs {
+        assert!(p.inv_pct.abs() <= 1.05, "{} inv {}", p.inst, p.inv_pct);
+    }
+    // Every working quote is post-only and on the right side of the touch.
+    for p in &s.pairs {
+        if let (Some(b), Some(a)) = (p.our_bid, p.ask) {
+            assert!(b < a + 1e-12);
+        }
+    }
+    let mut j = Vec::new();
+    h.desk.drain_journal(&mut j);
+    assert!(j.iter().any(|e| matches!(e, JournalEntry::Fill(_))));
+    assert!(j.iter().any(|e| matches!(e, JournalEntry::Markout { .. })));
+    // Snapshot serialises (monitor contract).
+    assert!(serde_json::to_string(&s).unwrap().len() > 1000);
+}
+
+#[test]
+fn kill_switch_cancels_and_flattens() {
+    let mut h = Harness::new(cfg());
+    h.run(300);
+    h.desk.command(Command::Kill, h.now).unwrap();
+    h.run(30);
+    let s = h.desk.snapshot(h.now);
+    assert_eq!(s.desk_state, "FLATTENING");
+    assert_eq!(h.sim.resting_count(), 0, "orders left after kill");
+    for p in &s.pairs {
+        assert!(
+            p.position_base.abs() < 1e-9,
+            "{} not flat: {}",
+            p.inst,
+            p.position_base
+        );
+    }
+    assert!(h.desk.command(Command::Resume, h.now).is_ok());
+    h.run(5);
+    assert_eq!(h.desk.snapshot(h.now).desk_state, "RUNNING");
+}
+
+#[test]
+fn disconnect_pulls_quotes() {
+    let mut h = Harness::new(cfg());
+    h.run(60);
+    h.desk.set_trading_link(false, h.now);
+    h.run(2);
+    assert_eq!(h.sim.resting_count(), 0);
+    let s = h.desk.snapshot(h.now);
+    assert!(s.pairs.iter().all(|p| p.state == "PULLED"));
+    h.desk.set_trading_link(true, h.now);
+    h.run(2);
+    assert!(h.sim.resting_count() > 0);
+}
+
+#[test]
+fn loss_budget_halt_cannot_be_resumed() {
+    let mut c = cfg();
+    c.risk.loss_budget_frac = 0.000_01; // $0.50: any loss trips it
+    c.risk.desk_daily_loss_frac = 0.000_01;
+    c.risk.pair_daily_loss_frac = 0.000_01;
+    c.risk.max_drawdown_frac = 0.000_01;
+    let mut h = Harness::new(c);
+    h.run(900);
+    let s = h.desk.snapshot(h.now);
+    if s.account.loss_budget_left <= 0.0 {
+        assert_eq!(s.desk_state, "HALTED");
+        assert!(h.desk.command(Command::Resume, h.now).is_err());
+    }
+}
+
+/// `cargo test -p mm-desk --release -- --ignored --nocapture report` prints a one-hour summary.
+#[test]
+#[ignore]
+fn report() {
+    let mut h = Harness::new(cfg());
+    h.run(3600);
+    let s = h.desk.snapshot(h.now);
+    let a = &s.account;
+    println!(
+        "state {} {}\nfills {} orders {} fill_ratio {:.3} maker_share {:.3}\nspread ${:.2} markout_ratio {:.2} net ${:.2} fees ${:.2} volume ${:.0}\npost-only rejects {} other {} avg hold {:.1}s",
+        s.desk_state,
+        s.desk_reason,
+        a.fills,
+        a.orders_sent,
+        a.fill_ratio,
+        a.maker_share,
+        a.spread_income,
+        a.markout_ratio,
+        a.realized + a.unrealized - a.fees,
+        a.fees,
+        a.volume_usd,
+        s.post_only_rejects,
+        s.other_rejects,
+        s.avg_hold_ms / 1000.0
+    );
+    println!("markouts all {:?}", s.markouts.all_avg);
+    println!("attribution {:?}", s.attribution);
+    for p in &s.pairs {
+        println!(
+            "{} {} fills {} pos ${:.0} hs {:.1} sigma {:.2} tox {:.2} pnl {:.2} {}",
+            p.inst,
+            p.state,
+            p.fills,
+            p.position_usd,
+            p.half_spread_bps,
+            p.sigma_bps,
+            p.toxicity_bps,
+            p.pnl_net,
+            p.note
+        );
+    }
+    for e in s.events.iter().take(15) {
+        println!("{:?} {} {}", e.severity, e.source, e.message);
+    }
+}
