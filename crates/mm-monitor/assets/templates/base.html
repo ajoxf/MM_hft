@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ app_name }}{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body data-page="{{ page }}" data-build="{{ build }}" data-region="{{ region }}">
+<header class="titlebar">
+  <span class="app-name">{{ app_name }}</span>
+  <span class="acct">Account <b id="tb-account">—</b> · Sub-account <b id="tb-sub">—</b> · User <b id="tb-user">—</b></span>
+  <span id="mode-badge" class="badge m-unknown">—</span>
+  <span id="desk-reason" class="desk-reason"></span>
+  <span class="tb-right">{{ region }} · build {{ build }}</span>
+</header>
+<nav class="menubar">
+  <div class="menu" tabindex="0"><span>File</span><div class="drop">
+    <a href="/api/fills/csv?source=paper">Export fills CSV (paper)</a>
+    <a href="/api/fills/csv?source=live">Export fills CSV (live)</a>
+    <a href="/api/round-trips/csv?source=paper">Export round trips CSV (paper)</a>
+    <a href="/api/round-trips/csv?source=live">Export round trips CSV (live)</a>
+  </div></div>
+  <div class="menu" tabindex="0"><span>View</span><div class="drop">
+    <a href="/">Dashboard</a><a href="/analysis">Analysis</a><a href="/settings">Settings</a><a href="/tests">Order Tests</a>
+  </div></div>
+  <div class="menu" tabindex="0"><span>Trading</span><div class="drop">
+    <button data-post="/api/quoting" data-body='{"on":true}' data-label="Quoting ON">Quoting ON</button>
+    <button data-post="/api/quoting" data-body='{"on":false}' data-label="Quoting OFF">Quoting OFF</button>
+    <hr>
+    <button data-post="/api/cancel-all" data-label="Cancel all">Cancel all orders</button>
+    <button data-post="/api/flatten" data-label="Flatten all" data-confirm="Flatten ALL positions now? Quoting stays off until Resume.">Flatten all positions…</button>
+    <button data-post="/api/resume" data-label="Resume">Resume after halt</button>
+  </div></div>
+  <div class="menu" tabindex="0"><span>Risk</span><div class="drop">
+    <button class="danger" data-post="/api/kill" data-label="KILL SWITCH" data-confirm="KILL SWITCH: pull every quote, flatten all inventory and stop the desk?">KILL SWITCH…</button>
+    <button data-post="/api/resume" data-label="Resume">Resume after halt</button>
+    <hr>
+    <a href="/analysis#risk-events">Risk events</a>
+    <a href="/analysis#reconcile">Reconciliation</a>
+  </div></div>
+  <div class="menu" tabindex="0"><span>Instruments</span><div class="drop">
+    <a href="/#quotes">Quotes &amp; Positions</a>
+    <a href="/analysis#instruments">Per-instrument statistics</a>
+    <a href="/settings#pairs">Pair configuration</a>
+  </div></div>
+  <div class="menu" tabindex="0"><span>Reports</span><div class="drop">
+    <a href="/analysis">Performance analysis</a>
+    <a href="/analysis#journal">Round-trip journal</a>
+    <a href="/analysis#ai">AI insights</a>
+    <a href="/tests">Order test suite</a>
+  </div></div>
+  <div class="menu" tabindex="0"><span>Window</span><div class="drop">
+    <a href="/">Dashboard</a><a href="/analysis">Analysis</a><a href="/settings">Settings</a><a href="/tests">Order Tests</a>
+  </div></div>
+  <div class="menu" tabindex="0"><span>Help</span><div class="drop">
+    <a href="/settings">Configuration and how to change it</a>
+    <a href="/api/engine/status">Raw engine snapshot (JSON)</a>
+  </div></div>
+  <div class="pagetabs">
+    <a href="/" class="{% if page == 'dashboard' %}cur{% endif %}">Dashboard</a>
+    <a href="/analysis" class="{% if page == 'analysis' %}cur{% endif %}">Analysis</a>
+    <a href="/settings" class="{% if page == 'settings' %}cur{% endif %}">Settings</a>
+    <a href="/tests" class="{% if page == 'tests' %}cur{% endif %}">Order Tests</a>
+  </div>
+</nav>
+<div class="toolbar">
+  {% block toolbar %}{% endblock %}
+  <span class="tspacer"></span>
+  <span id="utc-clock" class="clock" title="UTC">--:--:--.---</span>
+  <button id="kill-btn" class="kill" data-post="/api/kill" data-label="KILL SWITCH" data-confirm="KILL SWITCH: pull every quote, flatten all inventory and stop the desk?">KILL SWITCH</button>
+</div>
+<main class="grid">
+{% block content %}{% endblock %}
+</main>
+<footer class="statusbar">
+  <span id="sb-conn" class="conn c-down">CONNECTING</span>
+  <span>Trading link <b id="sb-link">—</b></span>
+  <span>Ack p50/p99 <b id="sb-ack">—</b></span>
+  <span>Cancel p99 <b id="sb-cancel">—</b></span>
+  <span>Ref lag max <b id="sb-ref">—</b></span>
+  <span>Clock offset <b id="sb-clock">—</b></span>
+  <span>Orders/s <b id="sb-ops">—</b></span>
+  <span>Last reconcile <b id="sb-rec">—</b></span>
+  <span>Decision p99 <b id="sb-dec">—</b></span>
+  <span>Data <b id="sb-age">—</b></span>
+  <span class="grow"></span>
+  <span>build <b>{{ build }}</b></span>
+  <span>region <b>{{ region }}</b></span>
+</footer>
+<div id="toasts"></div>
+<script src="/static/common.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }} · Order Tests{% endblock %}
+{% block toolbar %}
+<button id="t-run" class="tbtn wide" title="Run the full order test suite against the configured target"><span class="ic">&gt;&gt;</span>Run test suite</button>
+<button id="t-refresh" class="tbtn" title="Reload status"><span class="ic">@</span>Refresh</button>
+<span class="tsep"></span>
+<label class="tfield">Target<span class="mono" id="t-target" style="font-size:12px;color:#1a1f26">—</span></label>
+{% endblock %}
+{% block content %}
+<div class="area">
+<div class="row">
+  <div class="dock c4">
+    <section class="panel"><div class="ptitle">Progress<span class="right" id="run-st"></span></div>
+      <div class="progress"><i id="pg-ok"></i><i id="pg-fail" class="f"></i><b id="pg-lbl">—</b></div>
+      <div class="note" id="pg-now">—</div></section>
+    <section class="panel"><div class="ptitle">Summary<span class="right" id="verdict"></span></div><div class="pbody" id="p-sum"></div></section>
+    <section class="panel"><div class="ptitle">What the suite proves<span class="sub">brief §6.4</span></div>
+      <div class="howto">
+        <p>Post-only place / cancel / amend at 3 levels, both sides; batch place and batch cancel.</p>
+        <p>Post-only reject when crossing is recorded as <b class="st-warn">EXPECTED</b>, not as a failure.</p>
+        <p>Partial fill, remaining quantity, cancel remainder; cancel-on-disconnect; local rate-limit refusal.</p>
+        <p>Kill switch cancel-all latency; reconciliation after a forced restart with live orders resting.</p>
+        <p class="muted">The suite must pass before every release.</p>
+      </div></section>
+  </div>
+  <section class="panel c8"><div class="ptitle">Scenarios<span class="right" id="sc-sum"></span></div><div class="pbody scroll" id="p-sc" style="max-height:760px"></div></section>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/tests.js"></script>{% endblock %}
