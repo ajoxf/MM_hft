@@ -1,4 +1,5 @@
-//! Reconnecting WebSocket loop shared by every public feed.
+//! Reconnecting WebSocket loop shared by every feed (public market data and, with
+//! `E = ExecEvent`, the OKX private and order-entry sessions).
 //!
 //! The loop owns the socket; a venue-specific [`WsProtocol`] turns text frames into events and
 //! decides what to send (subscriptions, resubscriptions, pings). Guarantees:
@@ -83,8 +84,9 @@ pub enum Flow {
     Reconnect(String),
 }
 
-/// Venue-specific behaviour plugged into [`run`].
-pub trait WsProtocol: Send + 'static {
+/// Venue-specific behaviour plugged into [`run`]. `E` is the event type the protocol emits:
+/// [`MarketEvent`] for market data (the default), `ExecEvent` for trading sessions.
+pub trait WsProtocol<E = MarketEvent>: Send + 'static {
     type Cmd: Send + 'static;
 
     /// Frames to send right after connecting (subscriptions).
@@ -98,26 +100,21 @@ pub trait WsProtocol: Send + 'static {
         &mut self,
         text: &str,
         recv: Nanos,
-        out: &mut Vec<MarketEvent>,
+        out: &mut Vec<E>,
         send: &mut Vec<String>,
     ) -> Flow;
 
     /// Handle a command from the consumer (e.g. resync one instrument).
-    fn on_command(
-        &mut self,
-        cmd: Self::Cmd,
-        out: &mut Vec<MarketEvent>,
-        send: &mut Vec<String>,
-    ) -> Flow;
+    fn on_command(&mut self, cmd: Self::Cmd, out: &mut Vec<E>, send: &mut Vec<String>) -> Flow;
 
     /// The socket is gone: emit statuses so consumers invalidate what this socket fed.
-    fn on_disconnect(&mut self, reason: &str, out: &mut Vec<MarketEvent>);
+    fn on_disconnect(&mut self, reason: &str, out: &mut Vec<E>);
 }
 
 /// Where a connection delivers its output.
 #[derive(Clone)]
-pub struct WsLink {
-    pub events: mpsc::Sender<MarketEvent>,
+pub struct WsLink<E = MarketEvent> {
+    pub events: mpsc::Sender<E>,
     pub raw: Option<mpsc::Sender<RawFrame>>,
     pub shutdown: watch::Receiver<bool>,
     pub counters: Arc<FeedCounters>,
@@ -130,7 +127,7 @@ fn jittered(ms: u64) -> Duration {
     Duration::from_millis((ms as f64 * f) as u64)
 }
 
-async fn deliver_events(spec: &WsSpec, link: &WsLink, out: &mut Vec<MarketEvent>) -> bool {
+async fn deliver_events<E>(spec: &WsSpec, link: &WsLink<E>, out: &mut Vec<E>) -> bool {
     for ev in out.drain(..) {
         match timeout(SEND_TIMEOUT, link.events.send(ev)).await {
             Ok(Ok(())) => FeedCounters::inc(&link.counters.events, 1),
@@ -145,7 +142,13 @@ async fn deliver_events(spec: &WsSpec, link: &WsLink, out: &mut Vec<MarketEvent>
     true
 }
 
-async fn deliver_raw(spec: &WsSpec, link: &WsLink, recv: Nanos, text: &str, marker: bool) -> bool {
+async fn deliver_raw<E>(
+    spec: &WsSpec,
+    link: &WsLink<E>,
+    recv: Nanos,
+    text: &str,
+    marker: bool,
+) -> bool {
     let Some(raw) = &link.raw else {
         return true;
     };
@@ -168,14 +171,14 @@ async fn deliver_raw(spec: &WsSpec, link: &WsLink, recv: Nanos, text: &str, mark
 }
 
 /// Run one connection until shutdown or until the consumer goes away.
-pub async fn run<P: WsProtocol>(
+pub async fn run<E, P: WsProtocol<E>>(
     spec: WsSpec,
     mut proto: P,
     mut cmds: mpsc::Receiver<P::Cmd>,
-    mut link: WsLink,
+    mut link: WsLink<E>,
 ) {
     let mut attempt: usize = 0;
-    let mut out: Vec<MarketEvent> = Vec::with_capacity(64);
+    let mut out: Vec<E> = Vec::with_capacity(64);
     let mut send: Vec<String> = Vec::with_capacity(8);
     loop {
         if *link.shutdown.borrow() {
@@ -305,13 +308,13 @@ async fn send_all(ws: &mut Ws, send: &mut Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-async fn session<P: WsProtocol>(
+async fn session<E, P: WsProtocol<E>>(
     spec: &WsSpec,
     proto: &mut P,
     cmds: &mut mpsc::Receiver<P::Cmd>,
-    link: &mut WsLink,
+    link: &mut WsLink<E>,
     mut ws: Ws,
-    out: &mut Vec<MarketEvent>,
+    out: &mut Vec<E>,
     send: &mut Vec<String>,
 ) -> SessionEnd {
     proto.on_connect(send);

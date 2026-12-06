@@ -24,6 +24,12 @@ pub enum ExchangeError {
     Parse { what: String, detail: String },
     #[error("timed out after {0:?}")]
     Timeout(std::time::Duration),
+    /// Bad local configuration or credentials (never contains secret values).
+    #[error("configuration: {0}")]
+    Config(String),
+    /// A safety check refused to continue (e.g. withdraw-enabled API key).
+    #[error("refused: {0}")]
+    Refused(String),
 }
 
 impl ExchangeError {
@@ -32,5 +38,11 @@ impl ExchangeError {
             what: what.into(),
             detail: detail.to_string(),
         }
+    }
+}
+
+impl From<crate::okx::auth::AuthError> for ExchangeError {
+    fn from(e: crate::okx::auth::AuthError) -> ExchangeError {
+        ExchangeError::Config(e.to_string())
     }
 }

@@ -1,7 +1,13 @@
-//! The `Connector` trait for trading venues (OKX, Sim) arrives with the order path in Phase 2:
-//! place / cancel / amend (single and batch), cancel-all-after (dead man's switch), open
-//! orders, positions, balances, fee rates and key-permission checks.
+//! Trading connectors.
 //!
-//! It is deliberately not declared yet: a trait with no implementation invites placeholder
-//! code on the order path, and the order path must be built against OKX's current docs and
-//! the demo environment in one piece (brief §6 Phase 2b).
+//! The OKX trading connector is [`crate::okx::trading`]: the engine sends
+//! [`mm_core::OrderAction`] batches through [`crate::okx::TradeHandle::send`] and receives
+//! [`mm_core::ExecEvent`]s on one bounded channel; [`crate::okx::KillHandle`] cancels
+//! everything over REST independently of the sockets; [`crate::okx::OkxPrivateRest`] provides
+//! reconciliation (`account_state`), key-permission checks, balances, positions, fee rates and
+//! cancel-all-after. See docs/10_OKX_TRADING.md.
+//!
+//! A shared `Connector` trait (OKX + the paper exchange) is still deliberately not declared:
+//! the paper exchange does not exist yet, and a trait with a single implementation would only
+//! freeze OKX's shape. When `sim` lands it should mirror the facade's surface:
+//! `send(Vec<OrderAction>)`, an `ExecEvent` receiver, a cancel-all path and `account_state()`.
