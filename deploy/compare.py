@@ -8,6 +8,7 @@ smaller than desk B's.
 
     sudo python3 /opt/mm_hft/app/deploy/compare.py              # whole run so far
     sudo python3 /opt/mm_hft/app/deploy/compare.py --hours 6    # last 6 hours only
+    sudo python3 /opt/mm_hft/app/deploy/compare.py --test ew    # desk C (early warning) vs desk A
 
 Read-only: it never writes to the journals.
 """
@@ -108,6 +109,8 @@ def f(v, fmt):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--hours", type=float, help="only the last N hours (default: whole run)")
+    ap.add_argument("--test", choices=["feed", "ew"], default="feed",
+                    help="feed: desk A vs B (Binance/Bybit feed); ew: desk C vs A (early warning)")
     ap.add_argument("--a", default=DESKS[0][1], help="desk A journal")
     ap.add_argument("--b", default=DESKS[1][1], help="desk B journal")
     ap.add_argument("--label-a", default=DESKS[0][0], help="column title for desk A")
@@ -117,6 +120,14 @@ def main():
     ap.add_argument("--what", default="The reference feed",
                     help="what desk A has and desk B lacks, for the verdict")
     a = ap.parse_args()
+    if a.test == "ew":
+        given = {k for k in ("a", "b", "label_a", "label_b", "what") if getattr(a, k) != ap.get_default(k)}
+        preset = dict(a="/opt/mm_hft/data/ew/journal.sqlite", b=DESKS[0][1],
+                      label_a="C  early warning ON", label_b="A  early warning off",
+                      what="The early warning")
+        for k, v in preset.items():
+            if k not in given:
+                setattr(a, k, v)
     since = 0 if a.hours is None else time.time_ns() - int(a.hours * 3.6e12)
     sa, sb = stats(a.a, since, a.all_runs), stats(a.b, since, a.all_runs)
     if not sa or not sb:
@@ -163,12 +174,12 @@ def main():
     if d >= 2.0:
         print(f"  {a.what} HELPS: after our fills the price moves {d:.1f} bps less against us with it.")
     elif d <= -2.0:
-        print(f"  {a.what} does NOT help (A is {-d:.1f} bps worse).")
+        print(f"  {a.what} does NOT help (desk {a.label_a.split()[0]} is {-d:.1f} bps worse).")
     else:
         print(f"  No clear difference ({d:+.1f} bps): {a.what.lower()} does not change the price move after fills.")
     if sa["edge"] is not None and sa["mk"][2] is not None:
         gap = sa["edge"] + sa["mk"][2]
-        print(f"  Desk A keeps {gap:+.1f} bps per quote fill after the 5 s move "
+        print(f"  Desk {a.label_a.split()[0]} keeps {gap:+.1f} bps per quote fill after the 5 s move "
               f"({'profitable' if gap > 0 else 'still losing'} before the fee tier is applied).")
 
 

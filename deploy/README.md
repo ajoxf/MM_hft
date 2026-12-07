@@ -26,10 +26,12 @@ private key file `/opt/mm_hft/.env`, the `mm-engine` service (starts on boot, re
 crash, cancels orders on stop) and a daily journal backup. Run it again any time: it never
 overwrites the key file. `--dry-run` shows every step without changing anything.
 
-It also starts a second paper desk for the **side-by-side test**: `mm-engine-noref` trades the
-same pairs with the same spreads but cannot see Binance/Bybit (monitor on 127.0.0.1:8081, journal
-in `/opt/mm_hft/data/noref/`). `sudo python3 /opt/mm_hft/app/deploy/compare.py` shows whether the
-reference feed reduces the price move after our fills. `--no-side-by-side` removes desk B. The
+It also starts two more paper desks for the **side-by-side tests**, same pairs and spreads:
+`mm-engine-noref` (desk B) cannot see Binance/Bybit (monitor 127.0.0.1:8081, journal
+`/opt/mm_hft/data/noref/`) and `mm-engine-ew` (desk C) adds the early warning (monitor
+127.0.0.1:8082, journal `/opt/mm_hft/data/ew/`). `sudo python3 /opt/mm_hft/app/deploy/compare.py`
+shows whether the reference feed reduces the price move after our fills (A vs B); add `--test ew`
+for the early warning (C vs A). `--no-side-by-side` removes desks B and C. The
 paper exchange's delay is measured to OKX at install time (`--sim-latency-ms N` to set it).
 
 ## 3. Open the monitor
@@ -52,7 +54,7 @@ sudo systemctl restart mm-engine
 | What | Command |
 |---|---|
 | Is it healthy? | `bash /opt/mm_hft/app/deploy/check.sh` |
-| Side-by-side result | `sudo python3 /opt/mm_hft/app/deploy/compare.py` |
+| Side-by-side results | `sudo python3 /opt/mm_hft/app/deploy/compare.py` (Binance feed), add `--test ew` (early warning) |
 | Live log | `journalctl -u mm-engine -f` |
 | Stop (cancels all orders) | `sudo systemctl stop mm-engine` |
 | Start | `sudo systemctl start mm-engine` |

@@ -11,8 +11,9 @@
 #   5. a systemd service: starts on boot, restarts after a crash, stops cleanly (cancels orders)
 #   6. a daily journal backup at 00:15 UTC, kept 14 days
 #   7. Stage A settings: paper trading (no orders) on live OKX data, top-10 large caps
-#   8. Side-by-side test: a second paper desk WITHOUT the Binance/Bybit reference feed, same
-#      pairs, same spreads, so deploy/compare.py can show whether the feed protects us
+#   8. Side-by-side tests (deploy/compare.py), same pairs, data and spreads as desk A:
+#      desk B WITHOUT the Binance/Bybit reference feed (does the feed protect us?) and
+#      desk C WITH the early warning (does it reduce the price move after our fills?)
 #
 # Options:
 #   --stage a        Stage A paper trading (default). Live trading is never enabled by this script.
@@ -22,7 +23,7 @@
 #                    the first live test, so the results compare).
 #   --sim-latency-ms N  one-way delay the paper exchange applies to every order and report.
 #                    Default: measured from this server to OKX (never below the config's 8 ms).
-#   --no-side-by-side   Do not install the second (no-reference) desk; remove it if present.
+#   --no-side-by-side   Do not install desks B and C; remove them if present.
 #   --no-build       Skip the cargo build (use the existing binary).
 #   --no-start       Install everything but do not start the service.
 #   --dry-run        Print what would be done; change nothing.
@@ -95,7 +96,8 @@ if ! id "$MM_USER" >/dev/null 2>&1; then
   run useradd --system --create-home --home-dir "$PREFIX/home" --shell /bin/bash "$MM_USER"
 fi
 for d in "$PREFIX" "$PREFIX/data" "$PREFIX/data/intents" "$PREFIX/data/noref" "$PREFIX/data/noref/intents" \
-         "$PREFIX/logs" "$PREFIX/logs/noref" "$PREFIX/backups"; do
+         "$PREFIX/data/ew" "$PREFIX/data/ew/intents" "$PREFIX/logs" "$PREFIX/logs/noref" "$PREFIX/logs/ew" \
+         "$PREFIX/backups"; do
   run install -d -m 0750 -o "$MM_USER" -g "$MM_USER" "$d"
 done
 run chown -R "$MM_USER:$MM_USER" "$APP"
@@ -155,6 +157,16 @@ MM__monitor__bind=127.0.0.1:8081
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 EOF
+write "$PREFIX/ew.env" 0644 "root:root" <<EOF
+# Desk C of the side-by-side test: identical to desk A plus the early warning (pull the side of
+# the quotes about to be run over when BTC/ETH move fast or a one-sided burst hits a pair).
+MM_REGION=$REGION-ew
+MM__early_warning__enabled=true
+MM__monitor__bind=127.0.0.1:8082
+# Alerts come from desk A only (empty = off for this desk).
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+EOF
 
 write /etc/systemd/system/mm-engine.service 0644 "root:root" <<EOF
 [Unit]
@@ -193,10 +205,12 @@ RestrictSUIDSGID=true
 WantedBy=multi-user.target
 EOF
 
-if [[ $SIDE -eq 1 ]]; then
-write /etc/systemd/system/mm-engine-noref.service 0644 "root:root" <<EOF
+# Side-by-side desks: B (no reference feed) and C (reference feed + early warning). Same
+# binary, pairs, paper exchange and stage.env as desk A; each adds its own env file.
+side_unit() { # name description
+  write "/etc/systemd/system/mm-engine-$1.service" 0644 "root:root" <<EOF
 [Unit]
-Description=MM_hft side-by-side desk B: paper, live OKX data, NO Binance/Bybit reference
+Description=$2
 Wants=network-online.target chrony.service
 After=network-online.target chrony.service
 StartLimitIntervalSec=600
@@ -208,9 +222,9 @@ User=$MM_USER
 Group=$MM_USER
 WorkingDirectory=$PREFIX
 EnvironmentFile=$PREFIX/stage.env
-EnvironmentFile=$PREFIX/noref.env
+EnvironmentFile=$PREFIX/$1.env
 ExecStart=$APP/target/release/mm-engine --config $APP/config --market okx --inst $INST --exec sim \\
-  --db $PREFIX/data/noref/journal.sqlite --intents $PREFIX/data/noref/intents --logs $PREFIX/logs/noref \\
+  --db $PREFIX/data/$1/journal.sqlite --intents $PREFIX/data/$1/intents --logs $PREFIX/logs/$1 \\
   --assets $APP/crates/mm-monitor/assets
 KillSignal=SIGTERM
 TimeoutStopSec=30
@@ -229,9 +243,18 @@ RestrictSUIDSGID=true
 [Install]
 WantedBy=multi-user.target
 EOF
-elif [[ -f /etc/systemd/system/mm-engine-noref.service ]]; then
-  run systemctl disable --now mm-engine-noref.service
-  run rm -f /etc/systemd/system/mm-engine-noref.service
+}
+SIDE_DESKS="noref ew"
+if [[ $SIDE -eq 1 ]]; then
+  side_unit noref "MM_hft side-by-side desk B: paper, live OKX data, NO Binance/Bybit reference"
+  side_unit ew "MM_hft side-by-side desk C: paper, live OKX data, reference feed + early warning"
+else
+  for d in $SIDE_DESKS; do
+    if [[ -f /etc/systemd/system/mm-engine-$d.service ]]; then
+      run systemctl disable --now "mm-engine-$d.service"
+      run rm -f "/etc/systemd/system/mm-engine-$d.service"
+    fi
+  done
 fi
 
 say "6/7 Daily journal backup (00:15 UTC, 14 days kept)"
@@ -240,7 +263,8 @@ write "$PREFIX/backup.sh" 0755 "root:root" <<'EOF'
 # Consistent online copy of the journal (safe while the engine writes), gzipped, 14 days kept.
 set -euo pipefail
 day=$(date -u +%Y%m%d)
-for item in "journal:/opt/mm_hft/data/journal.sqlite" "journal-noref:/opt/mm_hft/data/noref/journal.sqlite"; do
+for item in "journal:/opt/mm_hft/data/journal.sqlite" "journal-noref:/opt/mm_hft/data/noref/journal.sqlite" \
+            "journal-ew:/opt/mm_hft/data/ew/journal.sqlite"; do
   name=${item%%:*}; src=${item#*:}
   [[ -f "$src" ]] || continue
   dst=/opt/mm_hft/backups/$name-$day.sqlite
@@ -274,7 +298,7 @@ WantedBy=timers.target
 EOF
 run systemctl daemon-reload
 run systemctl enable mm-engine.service mm-backup.timer
-if [[ $SIDE -eq 1 ]]; then run systemctl enable mm-engine-noref.service; fi
+if [[ $SIDE -eq 1 ]]; then run systemctl enable mm-engine-noref.service mm-engine-ew.service; fi
 run systemctl start mm-backup.timer
 
 say "7/7 Checks"
@@ -285,8 +309,9 @@ if [[ $START -eq 1 ]]; then
   run systemctl restart mm-engine.service
   echo "  engine started (paper trading). Follow it with: journalctl -u mm-engine -f"
   if [[ $SIDE -eq 1 ]]; then
-    run systemctl restart mm-engine-noref.service
-    echo "  side-by-side desk B started (no reference feed). Compare: sudo python3 $APP/deploy/compare.py"
+    run systemctl restart mm-engine-noref.service mm-engine-ew.service
+    echo "  desk B started (no reference feed). Compare A vs B: sudo python3 $APP/deploy/compare.py"
+    echo "  desk C started (early warning). Compare C vs A: sudo python3 $APP/deploy/compare.py --test ew"
   fi
 else
   echo "  not started (--no-start). Start with: systemctl start mm-engine"
@@ -298,9 +323,10 @@ Done. Next steps:
   1. Open the monitor from your own computer through an SSH tunnel (it never listens publicly):
        ssh -L 8080:127.0.0.1:8080 <you>@<this-server>
      then browse to http://localhost:8080
-     (desk B of the side-by-side test: add -L 8081:127.0.0.1:8081 and open http://localhost:8081)
+     (desks B and C: add -L 8081:127.0.0.1:8081 -L 8082:127.0.0.1:8082, open ports 8081 / 8082)
   2. On the Exchanges page: Test everything; Binance and Bybit must now show OK.
      Add the Telegram bot token + chat id (Test & save), then: sudo systemctl restart mm-engine
   3. Leave Stage A running for 48 hours, then compare with the pass marks in deploy/README.md.
-     Side-by-side result any time: sudo python3 $APP/deploy/compare.py
+     Side-by-side results any time: sudo python3 $APP/deploy/compare.py          (Binance feed)
+                                    sudo python3 $APP/deploy/compare.py --test ew  (early warning)
 EOF

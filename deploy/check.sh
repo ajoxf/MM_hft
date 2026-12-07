@@ -55,5 +55,9 @@ if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files mm-engine.s
     systemctl is-active --quiet mm-engine-noref && ok "side-by-side desk B running (no reference feed)" || note "side-by-side desk B not running"
     curl -s -m 3 -o /dev/null http://127.0.0.1:8081/api/engine/status && ok "desk B monitor answering on 127.0.0.1:8081" || note "desk B monitor not answering"
   fi
+  if systemctl list-unit-files mm-engine-ew.service 2>/dev/null | grep -q mm-engine-ew; then
+    systemctl is-active --quiet mm-engine-ew && ok "side-by-side desk C running (early warning)" || note "side-by-side desk C not running"
+    curl -s -m 3 -o /dev/null http://127.0.0.1:8082/api/engine/status && ok "desk C monitor answering on 127.0.0.1:8082" || note "desk C monitor not answering"
+  fi
 fi
 exit $fail
