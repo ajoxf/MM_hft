@@ -96,7 +96,7 @@ risk:
   # Max inventory per pair (USD). Caps the loss if one token gaps 20-40%.
   pair_inventory_usd: 5000
   # Max effective account leverage. Keeps perp positions far from liquidation.
-  max_leverage: 3.0
+  max_leverage: 1.0
   # Cumulative loss over the whole experiment that halts the desk until the operator edits config.
   loss_budget_frac: 0.10
   # Gross inventory across all pairs above this fraction of capital widens every spread x2.

@@ -122,8 +122,11 @@ impl FlowTrack {
         if now.0 - self.start < WARMUP_NS {
             return None;
         }
-        // Rates in USD per second: an exponential sum ≈ rate × tau.
-        let base_rate = self.base / (BASE_TAU_NS / 1e9);
+        // Rates in USD per second: an exponential sum of a steady rate after `elapsed` is
+        // rate × tau × (1 − e^(−elapsed/tau)), so divide by that, not tau, while it fills up.
+        let elapsed = (now.0 - self.start) as f64;
+        let eff_tau_s = BASE_TAU_NS / 1e9 * (1.0 - (-elapsed / BASE_TAU_NS).exp());
+        let base_rate = self.base / eff_tau_s;
         let win_s = r.window.0 as f64 / 1e9;
         let total = self.buy + self.sell;
         let (side, flow) = if self.sell >= self.buy {
@@ -200,6 +203,13 @@ mod tests {
             hit = hit.or(g.on_trade(side, 5_000.0, Nanos(now + k * 50 * MS), rule));
         }
         assert_eq!(hit, None);
+        // Steady one-sided flow just after warm-up is the normal rate, not a burst.
+        let mut k = FlowTrack::default();
+        let mut hit = None;
+        for s in 0..90 {
+            hit = hit.or(k.on_trade(Side::Sell, 20_000.0, Nanos(t0 + s * 1000 * MS), rule));
+        }
+        assert_eq!(hit, None, "steady flow called a burst");
         // During warm-up nothing fires.
         let mut h = FlowTrack::default();
         assert_eq!(h.on_trade(Side::Sell, 1e9, Nanos(t0), rule), None);
