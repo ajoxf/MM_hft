@@ -93,6 +93,10 @@ def main():
     ap.add_argument("--hours", type=float, help="only the last N hours (default: whole run)")
     ap.add_argument("--a", default=DESKS[0][1], help="desk A journal")
     ap.add_argument("--b", default=DESKS[1][1], help="desk B journal")
+    ap.add_argument("--label-a", default=DESKS[0][0], help="column title for desk A")
+    ap.add_argument("--label-b", default=DESKS[1][0], help="column title for desk B")
+    ap.add_argument("--what", default="The reference feed",
+                    help="what desk A has and desk B lacks, for the verdict")
     a = ap.parse_args()
     since = 0 if a.hours is None else time.time_ns() - int(a.hours * 3.6e12)
     sa, sb = stats(a.a, since), stats(a.b, since)
@@ -102,7 +106,7 @@ def main():
     w = 26
     print(f"\nSide-by-side test, {'last %.1f h' % a.hours if a.hours else 'whole run'} "
           f"(A {sa['hours']:.1f} h, B {sb['hours']:.1f} h)\n")
-    print(f"{'':{w}}{DESKS[0][0]:>24}{DESKS[1][0]:>24}")
+    print(f"{'':{w}}{a.label_a:>24}{a.label_b:>24}")
     rows = [
         ("Net P&L after fees", lambda s: f"${s['net']:,.2f}"),
         ("Max drawdown", lambda s: f"${s['dd']:,.2f}"),
@@ -138,11 +142,11 @@ def main():
         return
     d = sa["mk"][2] - sb["mk"][2]
     if d >= 2.0:
-        print(f"  The reference feed HELPS: after our fills the price moves {d:.1f} bps less against us with it.")
+        print(f"  {a.what} HELPS: after our fills the price moves {d:.1f} bps less against us with it.")
     elif d <= -2.0:
-        print(f"  The reference feed does NOT help (A is {-d:.1f} bps worse). The losses come from something else.")
+        print(f"  {a.what} does NOT help (A is {-d:.1f} bps worse).")
     else:
-        print(f"  No clear difference ({d:+.1f} bps). The reference feed is not the main cause of the losses.")
+        print(f"  No clear difference ({d:+.1f} bps): {a.what.lower()} does not change the price move after fills.")
     if sa["edge"] is not None and sa["mk"][2] is not None:
         gap = sa["edge"] + sa["mk"][2]
         print(f"  Desk A keeps {gap:+.1f} bps per quote fill after the 5 s move "

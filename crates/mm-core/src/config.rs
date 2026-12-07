@@ -62,6 +62,45 @@ pub struct Config {
     pub sim: SimCfg,
     pub venues: VenuesCfg,
     pub pairs: PairsCfg,
+    #[serde(default)]
+    pub early_warning: EarlyWarningCfg,
+}
+
+/// Early warning (optional, off by default): pull the side of our quotes that is about to be run
+/// over, for `hold_ms`. Two triggers: a fast move in a leader (BTC/ETH) and a one-sided burst of
+/// aggressive trades in the pair itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EarlyWarningCfg {
+    pub enabled: bool,
+    /// OKX instIds whose fast moves warn every quoted pair (e.g. BTC-USDT-SWAP).
+    pub leaders: Vec<String>,
+    pub leader_window_ms: u64,
+    pub leader_move_bps: f64,
+    pub burst_window_ms: u64,
+    /// Burst: one side's aggressive flow rate over the window ≥ this multiple of the pair's
+    /// normal (5-minute) trading rate.
+    pub burst_mult: f64,
+    pub burst_min_usd: f64,
+    /// ...and that side is at least this share of the window's aggressive flow.
+    pub burst_side_share: f64,
+    pub hold_ms: u64,
+}
+
+impl Default for EarlyWarningCfg {
+    fn default() -> Self {
+        EarlyWarningCfg {
+            enabled: false,
+            leaders: vec!["BTC-USDT-SWAP".into(), "ETH-USDT-SWAP".into()],
+            leader_window_ms: 1000,
+            leader_move_bps: 5.0,
+            burst_window_ms: 500,
+            burst_mult: 6.0,
+            burst_min_usd: 10_000.0,
+            burst_side_share: 0.75,
+            hold_ms: 1500,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -651,6 +690,26 @@ impl Config {
         }
         if self.recorder.flush_secs == 0 || self.recorder.flush_bytes == 0 {
             errs.push("recorder.flush_secs and flush_bytes must be positive".into());
+        }
+        let ew = &self.early_warning;
+        if ew.enabled {
+            if !(100..=1500).contains(&ew.leader_window_ms) {
+                errs.push("early_warning.leader_window_ms must be in [100, 1500]".into());
+            }
+            if !(50..=5000).contains(&ew.burst_window_ms) {
+                errs.push("early_warning.burst_window_ms must be in [50, 5000]".into());
+            }
+            if !(100..=30_000).contains(&ew.hold_ms) {
+                errs.push("early_warning.hold_ms must be in [100, 30000]".into());
+            }
+            if !positive(ew.leader_move_bps) || !positive(ew.burst_mult) || ew.burst_min_usd < 0.0 {
+                errs.push("early_warning thresholds must be positive".into());
+            }
+            frac(
+                &mut errs,
+                "early_warning.burst_side_share",
+                ew.burst_side_share,
+            );
         }
         if self.pairs.majors_denylist.is_empty() && u.majors_denylist_top_n == 0 {
             errs.push("majors must be excluded: set pairs.majors_denylist or universe.majors_denylist_top_n".into());

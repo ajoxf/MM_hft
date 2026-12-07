@@ -1,5 +1,6 @@
 //! Per-pair state owned by the desk.
 
+use crate::early::{FlowTrack, LeaderTrack};
 use mm_analytics::RoundTripBuilder;
 use mm_book::{OrderBook, SeqRule};
 use mm_core::config::Config;
@@ -43,6 +44,13 @@ pub struct PairState {
     pub state: &'static str,
     pub note: &'static str,
     pub maker_fee_bps: f64,
+    /// Early warning: a leader (BTC/ETH) whose fast moves warn every pair.
+    pub is_leader: bool,
+    pub leader: LeaderTrack,
+    pub flow: FlowTrack,
+    /// Early warning: this side of the quotes stays pulled until then.
+    pub pull_bid_until: Nanos,
+    pub pull_ask_until: Nanos,
 }
 
 impl PairState {
@@ -97,6 +105,11 @@ impl PairState {
             maker_fees: 0.0,
             taker_fees: 0.0,
             last_aggr: Nanos(0),
+            is_leader: cfg.early_warning.leaders.contains(&sym),
+            leader: LeaderTrack::default(),
+            flow: FlowTrack::default(),
+            pull_bid_until: Nanos(0),
+            pull_ask_until: Nanos(0),
             state: "PULLED",
             note: "waiting for data",
             maker_fee_bps,

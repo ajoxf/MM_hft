@@ -160,6 +160,18 @@ pub struct MarkoutView {
     pub avg_edge_bps: f64,
 }
 
+/// Early-warning activity (all zero when the feature is off).
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct EarlyWarningView {
+    pub enabled: bool,
+    /// Leader (BTC/ETH) fast moves that pulled one side of every pair.
+    pub leader_alerts: u64,
+    /// One-sided trade bursts that pulled one side of a pair.
+    pub burst_alerts: u64,
+    /// Pairs with a side pulled by the early warning right now.
+    pub pairs_pulled_now: u32,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DeskSnapshot {
     pub ts_ms: i64,
@@ -184,4 +196,5 @@ pub struct DeskSnapshot {
     pub avg_hold_ms: f64,
     pub post_only_rejects: u64,
     pub other_rejects: u64,
+    pub early_warning: EarlyWarningView,
 }

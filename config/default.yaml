@@ -184,6 +184,23 @@ engine:
   # Consecutive ack timeouts that pull all quotes on the venue.
   ack_timeouts_max: 3
 
+# Early warning: pull the side of our quotes about to be run over, for hold_ms. Off by default
+# until a side-by-side test shows it reduces the price move after our fills.
+early_warning:
+  enabled: false
+  # A move of leader_move_bps within leader_window_ms in any of these warns every quoted pair:
+  # a drop pulls all bids, a rise pulls all asks.
+  leaders: [BTC-USDT-SWAP, ETH-USDT-SWAP]
+  leader_window_ms: 1000
+  leader_move_bps: 5.0
+  # One-sided aggressive trading in a pair: the side's rate over burst_window_ms is at least
+  # burst_mult x the pair's normal rate, at least burst_min_usd, and burst_side_share of the flow.
+  burst_window_ms: 500
+  burst_mult: 6.0
+  burst_min_usd: 10000
+  burst_side_share: 0.75
+  hold_ms: 1500
+
 sim:
   # One-way latency (ms) between the engine and the paper exchange (order arrival and ack each take this).
   latency_ms: 8.0

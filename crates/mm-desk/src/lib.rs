@@ -11,6 +11,7 @@
 //! [`Desk::drain_journal`], [`Desk::drain_resync`] and [`Desk::snapshot`]. The desk does no I/O
 //! and reads no clock: time is always passed in, so replay is exact.
 
+pub mod early;
 pub mod pair;
 mod snapshot;
 pub mod types;
@@ -18,6 +19,7 @@ pub mod types;
 pub use pair::PairState;
 pub use types::{Command, DeskSnapshot, JournalEntry, LogLine};
 
+use early::BurstRule;
 use mm_analytics::fill_journal::edge_bps;
 use mm_analytics::{FillRecord, MarkoutResult, MarkoutTracker, PnlPoint, RoundTrip, SessionStats};
 use mm_core::config::Config;
@@ -40,8 +42,41 @@ use std::collections::{HashMap, VecDeque};
 const RECENT: usize = 200;
 const SEC: i64 = 1_000_000_000;
 
+/// Early-warning settings resolved once, and its counters.
+struct EarlyWarning {
+    on: bool,
+    leader_window: Nanos,
+    leader_move_bps: f64,
+    hold: Nanos,
+    rule: BurstRule,
+    leader_alerts: u64,
+    burst_alerts: u64,
+}
+
+impl EarlyWarning {
+    fn new(cfg: &Config) -> Self {
+        let e = &cfg.early_warning;
+        let ms = |v: u64| Nanos(v as i64 * 1_000_000);
+        EarlyWarning {
+            on: e.enabled,
+            leader_window: ms(e.leader_window_ms),
+            leader_move_bps: e.leader_move_bps,
+            hold: ms(e.hold_ms),
+            rule: BurstRule {
+                window: ms(e.burst_window_ms),
+                mult: e.burst_mult,
+                min_usd: e.burst_min_usd,
+                side_share: e.burst_side_share,
+            },
+            leader_alerts: 0,
+            burst_alerts: 0,
+        }
+    }
+}
+
 pub struct Desk {
     pub cfg: Config,
+    ew: EarlyWarning,
     source: String,
     params: QuoteParams,
     limits: GateLimits,
@@ -99,6 +134,7 @@ impl Desk {
         let mut params = QuoteParams::from_cfg(&cfg.quoting);
         params.max_order_usd = limits.max_order_usd;
         Desk {
+            ew: EarlyWarning::new(&cfg),
             params,
             oms: Oms::new(
                 &cfg.engine.strategy_tag,
@@ -226,6 +262,8 @@ impl Desk {
                     return;
                 };
                 self.last_feed_ns = now;
+                let (ew_on, ew_win) = (self.ew.on, self.ew.leader_window);
+                let mut lead_move = 0.0;
                 let ps = &mut self.pairs[p as usize];
                 if let Err(e) = ps.book.apply(u) {
                     if e.is_fatal() {
@@ -239,6 +277,12 @@ impl Desk {
                     ps.fv.on_local(mid, micro, now);
                     ps.lead_lag.on_local(mid, now);
                     ps.pos.mark = mid;
+                    if ew_on && ps.is_leader {
+                        lead_move = ps.leader.on_mid(mid, now, ew_win);
+                    }
+                }
+                if lead_move.abs() >= self.ew.leader_move_bps {
+                    self.leader_alert(lead_move < 0.0, now);
                 }
             }
             MarketEvent::Ref(q) => {
@@ -270,8 +314,29 @@ impl Desk {
                 }
             }
             MarketEvent::Trade(t) => {
-                if self.by_inst.contains_key(&t.inst) {
-                    self.last_feed_ns = now;
+                let Some(&p) = self.by_inst.get(&t.inst) else {
+                    return;
+                };
+                self.last_feed_ns = now;
+                if !self.ew.on {
+                    return;
+                }
+                let (rule, hold) = (self.ew.rule, self.ew.hold);
+                let ps = &mut self.pairs[p as usize];
+                if ps.is_hedge {
+                    return;
+                }
+                let usd = ps.inst.notional(t.px, t.qty);
+                if let Some(taker) = ps.flow.on_trade(t.taker_side, usd, now, rule) {
+                    // Aggressive selling runs over our bids; aggressive buying over our asks.
+                    let slot = match taker {
+                        Side::Sell => &mut ps.pull_bid_until,
+                        Side::Buy => &mut ps.pull_ask_until,
+                    };
+                    if *slot <= now {
+                        self.ew.burst_alerts += 1;
+                    }
+                    *slot = (*slot).max(now.saturating_add(hold));
                 }
             }
             MarketEvent::RefTrade(_) => {}
@@ -515,6 +580,28 @@ impl Desk {
         self.pairs.iter().map(|p| p.pos.net()).sum()
     }
 
+    /// A leader moved fast: pull the side of every quoted pair the move runs into (bids on a
+    /// drop, asks on a rise) for `hold`.
+    fn leader_alert(&mut self, down: bool, now: Nanos) {
+        let until = now.saturating_add(self.ew.hold);
+        let mut fresh = false;
+        for ps in &mut self.pairs {
+            if ps.is_hedge {
+                continue;
+            }
+            let slot = if down {
+                &mut ps.pull_bid_until
+            } else {
+                &mut ps.pull_ask_until
+            };
+            fresh |= *slot <= now;
+            *slot = (*slot).max(until);
+        }
+        if fresh {
+            self.ew.leader_alerts += 1;
+        }
+    }
+
     fn update_pair(&mut self, p: usize, now: Nanos) {
         let stale_ns = self.cfg.risk.stale_book_ms as i64 * 1_000_000;
         let ps = &mut self.pairs[p];
@@ -646,6 +733,8 @@ impl Desk {
         let lev_ok = equity > 0.0 && self.gross_usd / equity < self.limits.max_leverage;
         let long = ps.pos.base > 0.0;
         let short = ps.pos.base < 0.0;
+        let ew_bid = now < ps.pull_bid_until;
+        let ew_ask = now < ps.pull_ask_until;
         let inputs = QuoteInputs {
             fair_value: f.fair_value,
             sigma_bps: ps.vol.sigma_bps(),
@@ -657,8 +746,8 @@ impl Desk {
             size_mult: 1.0,
             best_bid: ps.book.best_bid().map(|l| l.px),
             best_ask: ps.book.best_ask().map(|l| l.px),
-            allow_bid: delta_bid && (lev_ok || short),
-            allow_ask: delta_ask && (lev_ok || long),
+            allow_bid: delta_bid && (lev_ok || short) && !ew_bid,
+            allow_ask: delta_ask && (lev_ok || long) && !ew_ask,
         };
         let target = compute_quotes(&ps.inst, &self.params, &inputs);
         let mut thr = [1i64; MAX_LEVELS];
@@ -741,7 +830,9 @@ impl Desk {
             (false, false) => "PULLED",
             _ => "ONE-SIDED",
         };
-        ps.note = if !has_b {
+        ps.note = if (ew_bid && !has_b) || (ew_ask && !has_a) {
+            "early warning: side pulled"
+        } else if !has_b {
             target.bid_note
         } else if !has_a {
             target.ask_note

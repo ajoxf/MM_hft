@@ -375,6 +375,16 @@ impl Desk {
             avg_hold_ms: self.stats.avg_hold_ms(),
             post_only_rejects: self.stats.post_only_rejects,
             other_rejects: self.stats.other_rejects,
+            early_warning: EarlyWarningView {
+                enabled: self.ew.on,
+                leader_alerts: self.ew.leader_alerts,
+                burst_alerts: self.ew.burst_alerts,
+                pairs_pulled_now: self
+                    .pairs
+                    .iter()
+                    .filter(|p| now < p.pull_bid_until || now < p.pull_ask_until)
+                    .count() as u32,
+            },
         }
     }
 }

@@ -355,3 +355,58 @@ fn no_ref_pairs_get_the_configured_fraction_of_the_limit() {
     bad.fair_value.no_ref_limit_frac = 0.0;
     assert!(bad.validate().is_err());
 }
+
+#[test]
+fn early_warning_pulls_the_threatened_side_only() {
+    let mut c = cfg();
+    let syn = Synthetic::new(
+        &c.sim.synthetic,
+        c.sim.seed,
+        Nanos::from_secs(1_800_000_000),
+    )
+    .unwrap();
+    let insts = syn.instruments();
+    let leader = insts[0].id.symbol.as_str().to_owned();
+    c.early_warning.enabled = true;
+    c.early_warning.leaders = vec![leader];
+    c.early_warning.leader_move_bps = 0.5; // fires often on the synthetic market
+    c.validate().unwrap();
+    let mut h = Harness::new(c);
+    h.run(120);
+    let s = h.desk.snapshot(h.now);
+    assert!(s.early_warning.enabled);
+    assert!(s.early_warning.leader_alerts > 0, "{:?}", s.early_warning);
+
+    // Off by default: no alerts, nothing pulled.
+    let mut off = Harness::new(cfg());
+    off.run(60);
+    let so = off.desk.snapshot(off.now);
+    assert!(!so.early_warning.enabled);
+    assert_eq!(
+        so.early_warning.leader_alerts + so.early_warning.burst_alerts,
+        0
+    );
+
+    // A pulled bid side: bids cancelled, asks keep quoting.
+    h.desk.ew.leader_move_bps = 1e9; // no new alerts during the check
+    h.desk.ew.on = false;
+    h.run(5);
+    let p = h
+        .desk
+        .pairs
+        .iter()
+        .position(|p| !p.is_hedge && p.state == "QUOTING")
+        .expect("a quoting pair");
+    h.desk.pairs[p].pull_ask_until = Nanos(0);
+    h.desk.pairs[p].pull_bid_until = Nanos(h.now.0 + 60_000_000_000);
+    h.run(2);
+    let idx = h.desk.pairs[p].idx;
+    let bids = h.desk.oms.working(idx, Side::Buy);
+    let asks = h.desk.oms.working(idx, Side::Sell);
+    assert!(
+        bids.iter().all(|w| w.is_none_or(|w| w.pending)),
+        "bids still working"
+    );
+    assert!(asks.iter().any(Option::is_some), "asks should keep quoting");
+    assert_eq!(h.desk.pairs[p].note, "early warning: side pulled");
+}
