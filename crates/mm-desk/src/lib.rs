@@ -45,6 +45,7 @@ const SEC: i64 = 1_000_000_000;
 /// Early-warning settings resolved once, and its counters.
 struct EarlyWarning {
     on: bool,
+    burst_on: bool,
     leader_window: Nanos,
     leader_move_bps: f64,
     hold: Nanos,
@@ -59,6 +60,7 @@ impl EarlyWarning {
         let ms = |v: u64| Nanos(v as i64 * 1_000_000);
         EarlyWarning {
             on: e.enabled,
+            burst_on: e.burst_enabled,
             leader_window: ms(e.leader_window_ms),
             leader_move_bps: e.leader_move_bps,
             hold: ms(e.hold_ms),
@@ -318,7 +320,7 @@ impl Desk {
                     return;
                 };
                 self.last_feed_ns = now;
-                if !self.ew.on {
+                if !self.ew.on || !self.ew.burst_on {
                     return;
                 }
                 let (rule, hold) = (self.ew.rule, self.ew.hold);

@@ -77,6 +77,9 @@ pub struct EarlyWarningCfg {
     pub leaders: Vec<String>,
     pub leader_window_ms: u64,
     pub leader_move_bps: f64,
+    /// The trade-burst trigger can be switched off on its own (leader trigger only).
+    #[serde(default = "yes")]
+    pub burst_enabled: bool,
     pub burst_window_ms: u64,
     /// Burst: one side's aggressive flow rate over the window ≥ this multiple of the pair's
     /// normal (5-minute) trading rate.
@@ -87,6 +90,10 @@ pub struct EarlyWarningCfg {
     pub hold_ms: u64,
 }
 
+fn yes() -> bool {
+    true
+}
+
 impl Default for EarlyWarningCfg {
     fn default() -> Self {
         EarlyWarningCfg {
@@ -94,10 +101,11 @@ impl Default for EarlyWarningCfg {
             leaders: vec!["BTC-USDT-SWAP".into(), "ETH-USDT-SWAP".into()],
             leader_window_ms: 1000,
             leader_move_bps: 5.0,
+            burst_enabled: true,
             burst_window_ms: 500,
-            burst_mult: 6.0,
-            burst_min_usd: 10_000.0,
-            burst_side_share: 0.75,
+            burst_mult: 12.0,
+            burst_min_usd: 30_000.0,
+            burst_side_share: 0.85,
             hold_ms: 1500,
         }
     }

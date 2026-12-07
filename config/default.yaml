@@ -195,10 +195,12 @@ early_warning:
   leader_move_bps: 5.0
   # One-sided aggressive trading in a pair: the side's rate over burst_window_ms is at least
   # burst_mult x the pair's normal rate, at least burst_min_usd, and burst_side_share of the flow.
+  # Tuned 7 Dec: 6x / $10k / 75% fired on single ordinary market orders (~15 a minute).
+  burst_enabled: true
   burst_window_ms: 500
-  burst_mult: 6.0
-  burst_min_usd: 10000
-  burst_side_share: 0.75
+  burst_mult: 12.0
+  burst_min_usd: 30000
+  burst_side_share: 0.85
   hold_ms: 1500
 
 sim:
