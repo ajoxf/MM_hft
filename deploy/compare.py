@@ -10,12 +10,16 @@ smaller than desk B's.
     sudo python3 /opt/mm_hft/app/deploy/compare.py --hours 6    # last 6 hours only
     sudo python3 /opt/mm_hft/app/deploy/compare.py --test ew    # desk C (early warning) vs desk A
 
+Return on capital and return on margin are shown at the test's fees / at normal fees. Margin is the
+largest position the desk held (all pairs, at market value) divided by the leverage cap in its config.
+
 It ends with a plain answer to "would this make money at normal fees?" for each desk: the P&L restated
 at the account's own fee tier (config/venues.yaml, okx fees: swap), not the VIP 6 rates a test may use.
 
 Read-only: it never writes to the journals.
 """
 import argparse
+import json
 import os
 import re
 import sqlite3
@@ -108,6 +112,24 @@ def stats(path, since_ns, all_runs=False):
             (since,),
         )
     }
+    # Capital and leverage cap from the latest run's config; margin = the largest position the desk
+    # held (sum over pairs of |position| x price, replayed from the fills) / the leverage cap.
+    cfg_row = c.execute("select config_json from runs where id=?", (run,)).fetchone()
+    try:
+        cfg = json.loads(cfg_row[0]) if cfg_row and cfg_row[0] else {}
+    except ValueError:
+        cfg = {}
+    capital = float(cfg.get("capital_usd") or 0) or None
+    lev = float((cfg.get("risk") or {}).get("max_leverage") or 0) or None
+    peak_gross = 0.0
+    for r in runs:
+        pos = {}
+        for inst, inv, px in c.execute(
+            "select inst, inv_after, px from fills where run_id=? and ts_ns>=? and inv_after is not null "
+            "order by ts_ns, id", (r, since)
+        ):
+            pos[inst] = abs(inv * px)
+            peak_gross = max(peak_gross, sum(pos.values()))
     hours = max(0, last - since) / 3.6e12
     if all_runs:
         hours = sum(
@@ -117,7 +139,8 @@ def stats(path, since_ns, all_runs=False):
     return dict(
         quotes=q[0], qvol=q[1], edge=q[2], mk=q[3:8], adverse=q[8], q5=q[9],
         fills=allf[0], vol=allf[1], fees=allf[2], maker_vol=allf[3], trips=rt[0], win=rt[1], rt_net=rt[2],
-        net=net, dd=dd, drops=drops, pairs=pairs, hours=hours,
+        net=net, dd=dd, capital=capital, lev=lev, peak_gross=peak_gross,
+        margin=(peak_gross / lev) if lev else None, drops=drops, pairs=pairs, hours=hours,
     )
 
 
@@ -183,10 +206,18 @@ def main():
         s["fees_n"] = (s["maker_vol"] * mk_bps + (s["vol"] - s["maker_vol"]) * tk_bps) / 1e4
         s["net_n"] = s["net"] + s["fees"] - s["fees_n"]
         s["keep_n"] = None if s["edge"] is None or s["mk"][2] is None else s["edge"] + s["mk"][2] - mk_bps
+    def pct(v, base):
+        return "-" if not base else f"{v / base * 100:+.3f}%"
+
     rows += [
         ("Fees at normal tier", lambda s: f"${s['fees_n']:,.2f}"),
         ("Net P&L at normal fees", lambda s: f"${s['net_n']:,.2f}"),
         ("  per $1,000 traded", lambda s: f"${(s['net_n'] / s['vol'] * 1000 if s['vol'] else 0):,.3f}"),
+        ("Capital", lambda s: "-" if not s["capital"] else f"${s['capital']:,.0f}"),
+        ("Return on capital", lambda s: f"{pct(s['net'], s['capital'])} / {pct(s['net_n'], s['capital'])}"),
+        ("Largest position held", lambda s: f"${s['peak_gross']:,.0f}"),
+        ("Margin used (at cap)", lambda s: "-" if s["margin"] is None else f"${s['margin']:,.0f} ({s['lev']:g}x)"),
+        ("Return on margin", lambda s: f"{pct(s['net'], s['margin'])} / {pct(s['net_n'], s['margin'])}"),
     ]
     for name, fn in rows:
         print(f"{name:{w}}{fn(sa):>24}{fn(sb):>24}")
