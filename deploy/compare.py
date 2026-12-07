@@ -31,52 +31,69 @@ def open_ro(path):
     return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
 
 
-def stats(path, since_ns):
+def stats(path, since_ns, all_runs=False):
     c = open_ro(path)
     run = c.execute("select max(id) from runs").fetchone()[0]
     if run is None:
         return None
-    start, last = c.execute("select started_ns, last_ns from runs where id=?", (run,)).fetchone()
+    first = c.execute("select min(id) from runs").fetchone()[0] if all_runs else run
+    start = c.execute("select started_ns from runs where id=?", (first,)).fetchone()[0]
+    last = c.execute("select max(last_ns) from runs where id>=?", (first,)).fetchone()[0]
     since = max(start, since_ns)
+    runs = [r for (r,) in c.execute("select id from runs where id>=? order by id", (first,))]
+    if not all_runs:
+        runs = [run]
+    run_sql = f"run_id in ({','.join(str(r) for r in runs)})"
     q = c.execute(
-        """select count(*), coalesce(sum(notional),0), avg(edge_bps), avg(m0), avg(m1), avg(m2),
+        f"""select count(*), coalesce(sum(notional),0), avg(edge_bps), avg(m0), avg(m1), avg(m2),
                   avg(m3), avg(m4), avg(m2 < 0), sum((edge_bps + m2) * notional) / 1e4
-           from fills where run_id=? and ts_ns>=? and reason='quote'""",
-        (run, since),
+           from fills where {run_sql} and ts_ns>=? and reason='quote'""",
+        (since,),
     ).fetchone()
     allf = c.execute(
-        "select count(*), coalesce(sum(notional),0), coalesce(sum(fee),0) from fills where run_id=? and ts_ns>=?",
-        (run, since),
+        f"select count(*), coalesce(sum(notional),0), coalesce(sum(fee),0) from fills where {run_sql} and ts_ns>=?",
+        (since,),
     ).fetchone()
     rt = c.execute(
-        "select count(*), avg(net > 0), coalesce(sum(net),0) from round_trips where run_id=? and closed_ns>=?",
-        (run, since),
+        f"select count(*), avg(net > 0), coalesce(sum(net),0) from round_trips where {run_sql} and closed_ns>=?",
+        (since,),
     ).fetchone()
-    pts = c.execute(
-        "select net from pnl_points where run_id=? and ts_ns>=? order by ts_ns", (run, since)
-    ).fetchall()
-    base = c.execute(
-        "select net from pnl_points where run_id=? and ts_ns<? order by ts_ns desc limit 1", (run, since)
-    ).fetchone()
-    b = base[0] if base else 0.0
-    net, peak, dd = 0.0, 0.0, 0.0
-    for (v,) in pts:
-        net = v - b
-        peak = max(peak, net)
-        dd = min(dd, net - peak)
+    # Each run's P&L restarts at 0: chain the runs, each continuing from the previous total.
+    net, peak, dd, carry = 0.0, 0.0, 0.0, 0.0
+    for r in runs:
+        pts = c.execute(
+            "select net from pnl_points where run_id=? and ts_ns>=? order by ts_ns", (r, since)
+        ).fetchall()
+        base = c.execute(
+            "select net from pnl_points where run_id=? and ts_ns<? order by ts_ns desc limit 1", (r, since)
+        ).fetchone()
+        b = base[0] if base else 0.0
+        run_net = 0.0
+        for (v,) in pts:
+            run_net = v - b
+            net = carry + run_net
+            peak = max(peak, net)
+            dd = min(dd, net - peak)
+        carry += run_net
+    net = carry
     drops = c.execute(
-        "select count(*) from risk_events where run_id=? and ts_ns>=? and trigger='toxicity_auto_drop'",
-        (run, since),
+        f"select count(*) from risk_events where {run_sql} and ts_ns>=? and trigger='toxicity_auto_drop'",
+        (since,),
     ).fetchone()[0]
     pairs = {
         r[0].replace("-USDT-SWAP", ""): r[1:]
         for r in c.execute(
-            """select inst, count(*), avg(edge_bps), avg(m2) from fills
-               where run_id=? and ts_ns>=? and reason='quote' group by inst""",
-            (run, since),
+            f"""select inst, count(*), avg(edge_bps), avg(m2) from fills
+               where {run_sql} and ts_ns>=? and reason='quote' group by inst""",
+            (since,),
         )
     }
     hours = max(0, last - since) / 3.6e12
+    if all_runs:
+        hours = sum(
+            max(0, l - max(st, since))
+            for st, l in c.execute(f"select started_ns, last_ns from runs where id in ({','.join(map(str, runs))})")
+        ) / 3.6e12
     return dict(
         quotes=q[0], qvol=q[1], edge=q[2], mk=q[3:8], adverse=q[8], q5=q[9],
         fills=allf[0], vol=allf[1], fees=allf[2], trips=rt[0], win=rt[1], rt_net=rt[2],
@@ -95,11 +112,13 @@ def main():
     ap.add_argument("--b", default=DESKS[1][1], help="desk B journal")
     ap.add_argument("--label-a", default=DESKS[0][0], help="column title for desk A")
     ap.add_argument("--label-b", default=DESKS[1][0], help="column title for desk B")
+    ap.add_argument("--all-runs", action="store_true",
+                    help="add up every run in the journals (a desk restarted into the same journal)")
     ap.add_argument("--what", default="The reference feed",
                     help="what desk A has and desk B lacks, for the verdict")
     a = ap.parse_args()
     since = 0 if a.hours is None else time.time_ns() - int(a.hours * 3.6e12)
-    sa, sb = stats(a.a, since), stats(a.b, since)
+    sa, sb = stats(a.a, since, a.all_runs), stats(a.b, since, a.all_runs)
     if not sa or not sb:
         sys.exit("one of the desks has no run yet")
 
