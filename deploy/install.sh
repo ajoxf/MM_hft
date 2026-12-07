@@ -11,11 +11,18 @@
 #   5. a systemd service: starts on boot, restarts after a crash, stops cleanly (cancels orders)
 #   6. a daily journal backup at 00:15 UTC, kept 14 days
 #   7. Stage A settings: paper trading (no orders) on live OKX data, top-10 large caps
+#   8. Side-by-side test: a second paper desk WITHOUT the Binance/Bybit reference feed, same
+#      pairs, same spreads, so deploy/compare.py can show whether the feed protects us
 #
 # Options:
 #   --stage a        Stage A paper trading (default). Live trading is never enabled by this script.
 #   --region NAME    Label shown on the dashboard and in Telegram (default: tokyo).
 #   --capital USD    capital_usd for the risk limits (default: 50000).
+#   --pairs LIST     OKX coins both desks trade, comma-separated (default: the 10 large caps of
+#                    the first live test, so the results compare).
+#   --sim-latency-ms N  one-way delay the paper exchange applies to every order and report.
+#                    Default: measured from this server to OKX (never below the config's 8 ms).
+#   --no-side-by-side   Do not install the second (no-reference) desk; remove it if present.
 #   --no-build       Skip the cargo build (use the existing binary).
 #   --no-start       Install everything but do not start the service.
 #   --dry-run        Print what would be done; change nothing.
@@ -27,6 +34,9 @@ MM_USER=mm
 STAGE=a
 REGION=tokyo
 CAPITAL=50000
+PAIRS=ETH,SOL,XRP,BNB,DOGE,BCH,LTC,LINK,UNI,SUI
+SIM_LAT=
+SIDE=1
 BUILD=1
 START=1
 DRY=0
@@ -36,10 +46,13 @@ while [[ $# -gt 0 ]]; do
     --stage) STAGE="$2"; shift 2 ;;
     --region) REGION="$2"; shift 2 ;;
     --capital) CAPITAL="$2"; shift 2 ;;
+    --pairs) PAIRS="$2"; shift 2 ;;
+    --sim-latency-ms) SIM_LAT="$2"; shift 2 ;;
+    --no-side-by-side) SIDE=0; shift ;;
     --no-build) BUILD=0; shift ;;
     --no-start) START=0; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -60,6 +73,10 @@ as_mm() { run sudo -u "$MM_USER" -H bash -lc "$*"; }
 [[ "$STAGE" == "a" ]] || die "only --stage a is supported by this script (live trading is enabled by hand, see deploy/README.md)"
 [[ "$CAPITAL" =~ ^[0-9]+$ ]] || die "--capital must be a whole number of USD"
 [[ "$REGION" =~ ^[A-Za-z0-9_-]+$ ]] || die "--region: letters, digits, - and _ only"
+[[ "$PAIRS" =~ ^[A-Za-z0-9,-]+$ ]] || die "--pairs: coin names separated by commas, e.g. ETH,SOL,XRP"
+[[ -z "$SIM_LAT" || "$SIM_LAT" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "--sim-latency-ms must be a number"
+# ETH -> ETH-USDT-SWAP (full instIds are kept as given)
+INST=$(echo "$PAIRS" | tr 'a-z' 'A-Z' | tr ',' '\n' | sed '/^$/d; /-/!s/$/-USDT-SWAP/' | paste -sd, -)
 if [[ $DRY -eq 0 && $EUID -ne 0 ]]; then die "run as root (sudo)"; fi
 [[ -f "$APP/Cargo.toml" ]] || die "expected the repository at $APP (git clone it there first)"
 if [[ -r /etc/os-release ]]; then
@@ -77,7 +94,8 @@ say "2/7 Service user and folders"
 if ! id "$MM_USER" >/dev/null 2>&1; then
   run useradd --system --create-home --home-dir "$PREFIX/home" --shell /bin/bash "$MM_USER"
 fi
-for d in "$PREFIX" "$PREFIX/data" "$PREFIX/data/intents" "$PREFIX/logs" "$PREFIX/backups"; do
+for d in "$PREFIX" "$PREFIX/data" "$PREFIX/data/intents" "$PREFIX/data/noref" "$PREFIX/data/noref/intents" \
+         "$PREFIX/logs" "$PREFIX/logs/noref" "$PREFIX/backups"; do
   run install -d -m 0750 -o "$MM_USER" -g "$MM_USER" "$d"
 done
 run chown -R "$MM_USER:$MM_USER" "$APP"
@@ -105,7 +123,15 @@ else
 EOF
 fi
 
-say "5/7 Stage A settings and systemd service"
+say "5/7 Stage A settings and systemd services"
+if [[ -z "$SIM_LAT" ]]; then
+  # TCP connect time = one round trip to OKX's front door; the paper exchange wants one way.
+  # (OKX's edge may sit closer than its matching engine, so this is a lower bound.)
+  rtts=$(for _ in 1 2 3 4 5; do curl -s -o /dev/null -m 5 -w '%{time_connect}\n' https://www.okx.com/api/v5/public/time || true; done)
+  med=$(echo "$rtts" | awk '$1>0' | sort -n | awk '{a[NR]=$1} END {if (NR) print a[int((NR+1)/2)]; else print 0}')
+  SIM_LAT=$(awk -v r="$med" 'BEGIN {m = r * 1000 / 2; print (m < 8 ? 8 : int(m + 0.999))}')
+  echo "  round trip to OKX: $(awk -v r="$med" 'BEGIN {printf "%.0f", r * 1000}') ms -> paper latency ${SIM_LAT} ms each way"
+fi
 # Non-secret settings. MM__section__key overrides config/default.yaml.
 write "$PREFIX/stage.env" 0644 "root:root" <<EOF
 # Stage A: paper trading on live OKX market data. No orders are sent (--exec sim below).
@@ -113,6 +139,21 @@ MM_REGION=$REGION
 MM__capital_usd=$CAPITAL
 MM__universe__mode=majors
 MM__universe__majors_count=10
+# One-way delay applied by the paper exchange (measured to OKX from this server).
+MM__sim__latency_ms=$SIM_LAT
+EOF
+write "$PREFIX/noref.env" 0644 "root:root" <<EOF
+# Desk B of the side-by-side test: identical to desk A except it cannot see Binance/Bybit.
+# Spreads are NOT widened for the missing reference, so the only difference is the information.
+MM_REGION=$REGION-noref
+MM__venues__binance__enabled=false
+MM__venues__bybit__enabled=false
+MM__fair_value__no_ref_spread_mult=1.0
+MM__fair_value__no_ref_limit_frac=1.0
+MM__monitor__bind=127.0.0.1:8081
+# Alerts come from desk A only (empty = off for this desk).
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
 EOF
 
 write /etc/systemd/system/mm-engine.service 0644 "root:root" <<EOF
@@ -130,7 +171,7 @@ User=$MM_USER
 Group=$MM_USER
 WorkingDirectory=$PREFIX
 EnvironmentFile=$PREFIX/stage.env
-ExecStart=$APP/target/release/mm-engine --config $APP/config --market okx --pairs 10 --exec sim \\
+ExecStart=$APP/target/release/mm-engine --config $APP/config --market okx --inst $INST --exec sim \\
   --db $PREFIX/data/journal.sqlite --intents $PREFIX/data/intents --logs $PREFIX/logs \\
   --assets $APP/crates/mm-monitor/assets
 # SIGTERM: the engine cancels every order and flushes the journal before exiting.
@@ -152,19 +193,63 @@ RestrictSUIDSGID=true
 WantedBy=multi-user.target
 EOF
 
+if [[ $SIDE -eq 1 ]]; then
+write /etc/systemd/system/mm-engine-noref.service 0644 "root:root" <<EOF
+[Unit]
+Description=MM_hft side-by-side desk B: paper, live OKX data, NO Binance/Bybit reference
+Wants=network-online.target chrony.service
+After=network-online.target chrony.service
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=$MM_USER
+Group=$MM_USER
+WorkingDirectory=$PREFIX
+EnvironmentFile=$PREFIX/stage.env
+EnvironmentFile=$PREFIX/noref.env
+ExecStart=$APP/target/release/mm-engine --config $APP/config --market okx --inst $INST --exec sim \\
+  --db $PREFIX/data/noref/journal.sqlite --intents $PREFIX/data/noref/intents --logs $PREFIX/logs/noref \\
+  --assets $APP/crates/mm-monitor/assets
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=30
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$PREFIX
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+elif [[ -f /etc/systemd/system/mm-engine-noref.service ]]; then
+  run systemctl disable --now mm-engine-noref.service
+  run rm -f /etc/systemd/system/mm-engine-noref.service
+fi
+
 say "6/7 Daily journal backup (00:15 UTC, 14 days kept)"
 write "$PREFIX/backup.sh" 0755 "root:root" <<'EOF'
 #!/usr/bin/env bash
 # Consistent online copy of the journal (safe while the engine writes), gzipped, 14 days kept.
 set -euo pipefail
-src=/opt/mm_hft/data/journal.sqlite
-dst=/opt/mm_hft/backups/journal-$(date -u +%Y%m%d).sqlite
-[[ -f "$src" ]] || { echo "no journal yet"; exit 0; }
-sqlite3 "$src" ".backup '$dst'"
-[[ "$(sqlite3 "$dst" 'PRAGMA integrity_check;')" == "ok" ]] || { echo "backup failed integrity check" >&2; exit 1; }
-gzip -f "$dst"
-find /opt/mm_hft/backups -name 'journal-*.sqlite.gz' -mtime +14 -delete
-echo "backup ok: $dst.gz"
+day=$(date -u +%Y%m%d)
+for item in "journal:/opt/mm_hft/data/journal.sqlite" "journal-noref:/opt/mm_hft/data/noref/journal.sqlite"; do
+  name=${item%%:*}; src=${item#*:}
+  [[ -f "$src" ]] || continue
+  dst=/opt/mm_hft/backups/$name-$day.sqlite
+  sqlite3 "$src" ".backup '$dst'"
+  [[ "$(sqlite3 "$dst" 'PRAGMA integrity_check;')" == "ok" ]] || { echo "$name backup failed integrity check" >&2; exit 1; }
+  gzip -f "$dst"
+  echo "backup ok: $dst.gz"
+done
+find /opt/mm_hft/backups -name 'journal*.sqlite.gz' -mtime +14 -delete
 EOF
 write /etc/systemd/system/mm-backup.service 0644 "root:root" <<EOF
 [Unit]
@@ -189,6 +274,7 @@ WantedBy=timers.target
 EOF
 run systemctl daemon-reload
 run systemctl enable mm-engine.service mm-backup.timer
+if [[ $SIDE -eq 1 ]]; then run systemctl enable mm-engine-noref.service; fi
 run systemctl start mm-backup.timer
 
 say "7/7 Checks"
@@ -198,6 +284,10 @@ fi
 if [[ $START -eq 1 ]]; then
   run systemctl restart mm-engine.service
   echo "  engine started (paper trading). Follow it with: journalctl -u mm-engine -f"
+  if [[ $SIDE -eq 1 ]]; then
+    run systemctl restart mm-engine-noref.service
+    echo "  side-by-side desk B started (no reference feed). Compare: sudo python3 $APP/deploy/compare.py"
+  fi
 else
   echo "  not started (--no-start). Start with: systemctl start mm-engine"
 fi
@@ -208,7 +298,9 @@ Done. Next steps:
   1. Open the monitor from your own computer through an SSH tunnel (it never listens publicly):
        ssh -L 8080:127.0.0.1:8080 <you>@<this-server>
      then browse to http://localhost:8080
+     (desk B of the side-by-side test: add -L 8081:127.0.0.1:8081 and open http://localhost:8081)
   2. On the Exchanges page: Test everything; Binance and Bybit must now show OK.
      Add the Telegram bot token + chat id (Test & save), then: sudo systemctl restart mm-engine
   3. Leave Stage A running for 48 hours, then compare with the pass marks in deploy/README.md.
+     Side-by-side result any time: sudo python3 $APP/deploy/compare.py
 EOF

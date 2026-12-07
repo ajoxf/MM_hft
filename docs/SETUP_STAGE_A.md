@@ -141,17 +141,24 @@ Services
 The Telegram WARN is expected (step 9). If the clock line says FAIL, wait one minute and run
 `bash /opt/mm_hft/app/deploy/check.sh` again. Any other FAIL: send me the output.
 
-The desk is now paper trading.
+Two paper desks are now running side by side (section 12a explains why):
+
+* **Desk A** (`mm-engine`): sees Binance and Bybit prices. Dashboard on port 8080.
+* **Desk B** (`mm-engine-noref`): identical, but blind to Binance and Bybit. Dashboard on port 8081.
+
+The install also measured the delay to OKX from this server and set the paper exchange to it (the
+line `round trip to OKX: ... ms`). Send me that line.
 
 ## 8. Open the dashboard
 
 Type `exit` to leave the server, then connect again **with the dashboard tunnel**:
 
 ```bash
-ssh -i ~/Downloads/YOUR-KEY.pem -L 8080:127.0.0.1:8080 ubuntu@YOUR-IP
+ssh -i ~/Downloads/YOUR-KEY.pem -L 8080:127.0.0.1:8080 -L 8081:127.0.0.1:8081 ubuntu@YOUR-IP
 ```
 
-Keep this window open, and in your browser go to **http://localhost:8080**.
+Keep this window open, and in your browser go to **http://localhost:8080** (desk A). Desk B is at
+**http://localhost:8081**.
 
 * **Dashboard**: P&L, pairs, quotes, risk.
 * **Exchanges**: press **Test all**. OKX, Binance and Bybit must all be green.
@@ -193,9 +200,11 @@ The same rules apply to the OKX key at Stage B (demo account first).
 | What | Command (in the server window) |
 |---|---|
 | Is it healthy? | `bash /opt/mm_hft/app/deploy/check.sh` |
+| Side-by-side result | `sudo python3 /opt/mm_hft/app/deploy/compare.py` |
+| Same, last 6 hours only | `sudo python3 /opt/mm_hft/app/deploy/compare.py --hours 6` |
 | Watch the live log | `journalctl -u mm-engine -f` (Ctrl-C to stop watching) |
-| Stop the desk | `sudo systemctl stop mm-engine` |
-| Start the desk | `sudo systemctl start mm-engine` |
+| Stop / start desk A | `sudo systemctl stop mm-engine` / `sudo systemctl start mm-engine` |
+| Stop / start desk B | `sudo systemctl stop mm-engine-noref` / `sudo systemctl start mm-engine-noref` |
 | Update to new code | `sudo git -C /opt/mm_hft/app pull && sudo /opt/mm_hft/app/deploy/install.sh --capital 300000` |
 | Backups | daily at 00:15 UTC in `/opt/mm_hft/backups/` (14 days kept) |
 
@@ -212,10 +221,43 @@ The desk restarts itself after a crash or a server reboot. Telegram tells you if
 | Telegram test fails | Bot never received a message from you | Press Start in your bot (step 9.2) |
 | Install stopped with `ERROR:` | It explains why on that line | Send me the last 20 lines |
 
+## 12a. The side-by-side test: does the Binance feed protect us?
+
+The first live test (from a server that could not see Binance) lost money because the price
+usually moved against us within a second of our quotes filling: faster traders hit our quotes just
+before a move. The leading explanation is that they see the move on Binance first. This test checks
+that directly instead of assuming it.
+
+* Desk A and desk B trade the **same 10 coins, on the same live OKX data, at the same time, with
+  the same spreads and position limits**. The only difference: desk A can see Binance and Bybit prices, desk B cannot.
+* Both are paper trading. Telegram alerts come from desk A only.
+* Run the comparison any time:
+
+```bash
+sudo python3 /opt/mm_hft/app/deploy/compare.py
+```
+
+It prints both desks next to each other and a verdict once each desk has 200 quote fills:
+
+| Verdict | Meaning | Next step |
+|---|---|---|
+| The reference feed HELPS | Price moves after our fills are clearly smaller with Binance | Keep desk A; Stage A pass marks decide the rest |
+| No clear difference | Binance is not the main cause | Look at spreads (too tight for the market) and the delay to OKX |
+| Does NOT help | Something else is wrong | Stop and review before Stage B |
+
+The key line is **"Price move after 5 s"**: closer to 0 is better. Desk A's must also be smaller
+than its **"Edge at our fills"** for the desk to make money.
+
+To stop the side-by-side test and keep only desk A:
+
+```bash
+sudo /opt/mm_hft/app/deploy/install.sh --capital 300000 --no-side-by-side
+```
+
 ## 13. Stage A: 48 hours, then the pass marks
 
-Leave it running for 48 hours, then send me the health check output and a screenshot of the
-Analysis page. Stage A passes when:
+Leave it running for 48 hours, then send me the health check output, the output of
+`sudo python3 /opt/mm_hft/app/deploy/compare.py`, and a screenshot of desk A's Analysis page. Stage A passes when:
 
 1. Net P&L is positive **at the normal fee tier** (the Analysis page re-prices at any tier).
 2. The 5-second price move after our fills is smaller than the edge we earn on them.

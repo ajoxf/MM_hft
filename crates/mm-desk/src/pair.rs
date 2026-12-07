@@ -54,8 +54,8 @@ impl PairState {
             .and_then(|o| o.pair_inventory_usd)
             .unwrap_or(cfg.risk.pair_inventory_usd);
         if !has_ref && !is_hedge {
-            // §5.3: a token with no other venue gets a quarter of the normal limit.
-            limit *= 0.25;
+            // §5.3: a token with no other venue gets a fraction (default a quarter) of the limit.
+            limit *= fvc.no_ref_limit_frac;
         }
         let fees = &cfg.venues.okx.fees;
         let maker_fee_bps = match inst.kind {

@@ -68,6 +68,9 @@ fair_value:
   max_divergence_frac: 0.02
   # Spread multiplier for pairs with no reference venue at all (local microprice only).
   no_ref_spread_mult: 2.0
+  # Inventory limit for pairs with no reference venue, as a fraction of the normal limit (§5.3).
+  # 1.0 only for the side-by-side test desk, so it differs from desk A in information alone.
+  no_ref_limit_frac: 0.25
 
 regimes:
   # Volatility percentile above which the market is "Elevated" (wider spreads).

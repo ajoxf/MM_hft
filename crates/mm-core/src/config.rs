@@ -117,6 +117,13 @@ pub struct FairValueCfg {
     pub ref_stale_ms: u64,
     pub max_divergence_frac: f64,
     pub no_ref_spread_mult: f64,
+    /// Inventory-limit fraction for pairs with no reference venue (§5.3 default 0.25).
+    #[serde(default = "default_no_ref_limit_frac")]
+    pub no_ref_limit_frac: f64,
+}
+
+fn default_no_ref_limit_frac() -> f64 {
+    0.25
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -569,6 +576,9 @@ impl Config {
         }
         if fv.no_ref_spread_mult < 1.0 {
             errs.push("fair_value.no_ref_spread_mult must be ≥ 1".into());
+        }
+        if !(fv.no_ref_limit_frac > 0.0 && fv.no_ref_limit_frac <= 1.0) {
+            errs.push("fair_value.no_ref_limit_frac must be in (0, 1]".into());
         }
         let pf = &self.portfolio;
         frac(

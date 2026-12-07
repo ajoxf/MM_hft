@@ -313,3 +313,45 @@ fn toxic_pair_is_auto_dropped_and_resume_starts_a_fresh_window() {
     assert!(!h.desk.pairs[p].auto_dropped);
     assert_eq!(h.desk.pairs[p].tox_base.0, h.desk.pairs[p].maker_fills);
 }
+
+#[test]
+fn no_ref_pairs_get_the_configured_fraction_of_the_limit() {
+    let base = cfg();
+    let full = base.risk.pair_inventory_usd;
+    let syn = Synthetic::new(
+        &base.sim.synthetic,
+        base.sim.seed,
+        Nanos::from_secs(1_800_000_000),
+    )
+    .unwrap();
+    let inst = syn
+        .instruments()
+        .into_iter()
+        .find(|i| i.id.symbol.as_str() != base.portfolio.hedge_instrument)
+        .unwrap();
+    let limit = |frac: Option<f64>, has_ref: bool| {
+        let mut c = base.clone();
+        if let Some(f) = frac {
+            c.fair_value.no_ref_limit_frac = f;
+        }
+        let mut d = Desk::new(
+            c,
+            "paper",
+            1_800_000_000_000,
+            0.0,
+            Nanos::from_secs(1_800_000_000),
+        );
+        let p = d.add_pair(inst.clone(), has_ref);
+        d.pairs[p as usize].limit_usd
+    };
+    assert_eq!(limit(None, true), full);
+    assert_eq!(
+        limit(None, false),
+        full * 0.25,
+        "default stays a quarter (§5.3)"
+    );
+    assert_eq!(limit(Some(1.0), false), full, "side-by-side desk B");
+    let mut bad = base.clone();
+    bad.fair_value.no_ref_limit_frac = 0.0;
+    assert!(bad.validate().is_err());
+}
