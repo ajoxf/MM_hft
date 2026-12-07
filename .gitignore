@@ -5,3 +5,4 @@
 *.mmt.zst
 .DS_Store
 /.claude/worktrees/
+__pycache__/
