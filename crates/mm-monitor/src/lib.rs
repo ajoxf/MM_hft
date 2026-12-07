@@ -1,8 +1,8 @@
 //! Trading monitor: axum server for the Dashboard, Analysis, Settings and Order Tests pages, REST +
 //! WebSocket, AI analyzer, AI health monitor and Telegram (§7). Never bound to a public interface.
 //!
-//! Status: server, WebSocket and REST API are live; AI, Telegram and the order-test runner are
-//! wired in later steps (they report themselves disabled until then).
+//! Status: server, WebSocket, REST API, Exchanges page and Telegram alerts are live; the AI
+//! analyzer and health monitor report themselves disabled until they are built.
 
 pub mod ai_analyzer;
 pub mod ai_health;

@@ -295,6 +295,7 @@ fn run(args: Args, cfg: Config, live_allowed: bool) -> Result<()> {
         ai,
         env_path: std::path::PathBuf::from(".env"),
     };
+    let tg_snap = snap_rx.clone();
     let link = EngineLink {
         snapshot: snap_rx,
         cmd: cmd_tx,
@@ -320,6 +321,30 @@ fn run(args: Args, cfg: Config, live_allowed: bool) -> Result<()> {
                 }
             }))
         };
+        // Telegram alerts: on when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set (.env).
+        let telegram = match mm_monitor::telegram::Creds::from_env() {
+            Some(creds) => {
+                let label = format!(
+                    "MM_hft · {} · {}",
+                    source.to_uppercase(),
+                    std::env::var("MM_REGION").unwrap_or_else(|_| "local".into())
+                );
+                let api = std::env::var("MM_TELEGRAM_API")
+                    .unwrap_or_else(|_| "https://api.telegram.org".into());
+                Some(tokio::spawn(mm_monitor::telegram::run(
+                    cfg_arc.clone(),
+                    creds,
+                    label,
+                    api,
+                    tg_snap,
+                    sd_rx.clone(),
+                )))
+            }
+            None => {
+                tracing::info!("telegram alerts off (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set)");
+                None
+            }
+        };
         // Wait for Ctrl-C / SIGTERM, or the engine finishing on its own (duration).
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         loop {
@@ -343,6 +368,11 @@ fn run(args: Args, cfg: Config, live_allowed: bool) -> Result<()> {
             && tokio::time::timeout(Duration::from_secs(5), m).await.is_err()
         {
             tracing::warn!("monitor did not stop within 5 s");
+        }
+        if let Some(t) = telegram
+            && tokio::time::timeout(Duration::from_secs(6), t).await.is_err()
+        {
+            tracing::warn!("telegram did not finish its stop message within 6 s");
         }
         engine
     })
