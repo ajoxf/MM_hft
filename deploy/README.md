@@ -1,5 +1,7 @@
 # Running MM_hft on a server (Stage A)
 
+Step-by-step version with screenshots of what to expect: [docs/SETUP_STAGE_A.md](../docs/SETUP_STAGE_A.md).
+
 Stage A = paper trading (no orders are ever sent) on live OKX market data, from a server close
 to the exchanges, with the Binance/Bybit reference feeds working. It runs the top-10 large caps.
 
