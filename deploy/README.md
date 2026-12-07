@@ -15,19 +15,8 @@ to the exchanges, with the Binance/Bybit reference feeds working. It runs the to
 
 ## 2. Install
 
-The repository is private, so the server gets a read-only GitHub **deploy key**:
-
 ```bash
-sudo ssh-keygen -t ed25519 -N "" -f /root/.ssh/mm_deploy -C mm-hft-tokyo
-sudo cat /root/.ssh/mm_deploy.pub
-```
-
-Add that line in GitHub: repository **Settings > Deploy keys > Add deploy key** (leave "Allow write
-access" off). Then:
-
-```bash
-printf 'Host github.com\n  IdentityFile /root/.ssh/mm_deploy\n  StrictHostKeyChecking accept-new\n' | sudo tee -a /root/.ssh/config
-sudo git clone -b claude/wonderful-bardeen-m7mguq git@github.com:ajoxf/MM_hft.git /opt/mm_hft/app
+sudo git clone -b claude/wonderful-bardeen-m7mguq https://github.com/ajoxf/MM_hft.git /opt/mm_hft/app
 sudo git config --global --add safe.directory /opt/mm_hft/app
 sudo /opt/mm_hft/app/deploy/install.sh --region tokyo --capital 300000
 ```

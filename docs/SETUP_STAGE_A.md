@@ -10,7 +10,6 @@ and wait for it to finish before the next one.
 **What you need**
 
 * The EC2 server in Tokyo (done) and the `.pem` key file AWS gave you when you created it.
-* Your GitHub login (to give the server read-only access to the code).
 * Telegram on your phone.
 * **No API keys.** Stage A uses public market data only. See section 9 about Binance keys.
 
@@ -97,33 +96,10 @@ curl -s -o /dev/null -w '%{http_code}\n' https://www.okx.com/api/v5/public/time
 
 All three must print **200**. If any prints 451 or 403, stop and send me the numbers.
 
-## 6. Give the server read-only access to the code
-
-The code is in a private GitHub repository. The server gets its own key that can only read it.
+## 6. Download the code
 
 ```bash
-sudo ssh-keygen -t ed25519 -N "" -f /root/.ssh/mm_deploy -C mm-hft-tokyo
-```
-
-```bash
-sudo cat /root/.ssh/mm_deploy.pub
-```
-
-It prints one line starting with `ssh-ed25519`. Select and copy the whole line. Then in your
-browser:
-
-1. github.com > repository **ajoxf/MM_hft** > **Settings** (top bar) > **Deploy keys** (left).
-2. **Add deploy key**. Title: `Tokyo`. Key: paste the line.
-3. Leave **Allow write access unticked**. Click **Add key**.
-
-Back in the server window:
-
-```bash
-printf 'Host github.com\n  IdentityFile /root/.ssh/mm_deploy\n  StrictHostKeyChecking accept-new\n' | sudo tee -a /root/.ssh/config
-```
-
-```bash
-sudo git clone -b claude/wonderful-bardeen-m7mguq git@github.com:ajoxf/MM_hft.git /opt/mm_hft/app
+sudo git clone -b claude/wonderful-bardeen-m7mguq https://github.com/ajoxf/MM_hft.git /opt/mm_hft/app
 ```
 
 It should end with `Resolving deltas: 100%`. Then:
@@ -231,7 +207,6 @@ The desk restarts itself after a crash or a server reboot. Telegram tells you if
 |---|---|---|
 | `ssh: connect ... Operation timed out` | Your IP changed | Step 3: set the SSH source to My IP again |
 | `Permission denied (publickey)` on ssh | Wrong key file or user | Use the `.pem` from AWS and user `ubuntu` |
-| `Permission denied (publickey)` on git clone | Deploy key not added | Redo step 6 in GitHub |
 | `fatal: destination path ... already exists` | Already cloned | Skip to step 7 |
 | `http://localhost:8080` does not load | Tunnel window closed, or desk stopped | Reconnect with step 8; run the health check |
 | Telegram test fails | Bot never received a message from you | Press Start in your bot (step 9.2) |
