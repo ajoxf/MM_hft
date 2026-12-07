@@ -10,10 +10,14 @@ smaller than desk B's.
     sudo python3 /opt/mm_hft/app/deploy/compare.py --hours 6    # last 6 hours only
     sudo python3 /opt/mm_hft/app/deploy/compare.py --test ew    # desk C (early warning) vs desk A
 
+It ends with a plain answer to "would this make money at normal fees?" for each desk: the P&L restated
+at the account's own fee tier (config/venues.yaml, okx fees: swap), not the VIP 6 rates a test may use.
+
 Read-only: it never writes to the journals.
 """
 import argparse
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -24,6 +28,19 @@ DESKS = [
 ]
 HORIZONS = ["0.1 s", "1 s", "5 s", "30 s", "60 s"]
 MIN_FILLS = 200  # quote fills per desk before a verdict is given
+VENUES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config", "venues.yaml")
+
+
+def normal_fees():
+    """The account's own swap fee tier (maker, taker bps) from config/venues.yaml; VIP 4 if unreadable."""
+    try:
+        with open(VENUES) as fh:
+            m = re.search(r"^\s+swap:\s*\{\s*maker_bps:\s*(-?[\d.]+),\s*taker_bps:\s*(-?[\d.]+)", fh.read(), re.M)
+        if m:
+            return float(m.group(1)), float(m.group(2))
+    except OSError:
+        pass
+    return 0.8, 2.7
 
 
 def open_ro(path):
@@ -52,7 +69,9 @@ def stats(path, since_ns, all_runs=False):
         (since,),
     ).fetchone()
     allf = c.execute(
-        f"select count(*), coalesce(sum(notional),0), coalesce(sum(fee),0) from fills where {run_sql} and ts_ns>=?",
+        f"""select count(*), coalesce(sum(notional),0), coalesce(sum(fee),0),
+                  coalesce(sum(case when liquidity='maker' then notional else 0 end),0)
+           from fills where {run_sql} and ts_ns>=?""",
         (since,),
     ).fetchone()
     rt = c.execute(
@@ -97,7 +116,7 @@ def stats(path, since_ns, all_runs=False):
         ) / 3.6e12
     return dict(
         quotes=q[0], qvol=q[1], edge=q[2], mk=q[3:8], adverse=q[8], q5=q[9],
-        fills=allf[0], vol=allf[1], fees=allf[2], trips=rt[0], win=rt[1], rt_net=rt[2],
+        fills=allf[0], vol=allf[1], fees=allf[2], maker_vol=allf[3], trips=rt[0], win=rt[1], rt_net=rt[2],
         net=net, dd=dd, drops=drops, pairs=pairs, hours=hours,
     )
 
@@ -119,7 +138,12 @@ def main():
                     help="add up every run in the journals (a desk restarted into the same journal)")
     ap.add_argument("--what", default="The reference feed",
                     help="what desk A has and desk B lacks, for the verdict")
+    ap.add_argument("--maker-bps", type=float, help="normal maker fee (default: config/venues.yaml)")
+    ap.add_argument("--taker-bps", type=float, help="normal taker fee (default: config/venues.yaml)")
     a = ap.parse_args()
+    mk_bps, tk_bps = normal_fees()
+    mk_bps = mk_bps if a.maker_bps is None else a.maker_bps
+    tk_bps = tk_bps if a.taker_bps is None else a.taker_bps
     if a.test == "ew":
         given = {k for k in ("a", "b", "label_a", "label_b", "what") if getattr(a, k) != ap.get_default(k)}
         preset = dict(a="/opt/mm_hft/data/ew/journal.sqlite", b=DESKS[0][1],
@@ -155,6 +179,15 @@ def main():
         ("Fills moved against us 5s", lambda s: f"{f(s['adverse'] and s['adverse'] * 100, '.0f')}%"),
         ("Quote fills net after 5 s", lambda s: f"${f(s['q5'], ',.2f')}"),
     ]
+    for s in (sa, sb):
+        s["fees_n"] = (s["maker_vol"] * mk_bps + (s["vol"] - s["maker_vol"]) * tk_bps) / 1e4
+        s["net_n"] = s["net"] + s["fees"] - s["fees_n"]
+        s["keep_n"] = None if s["edge"] is None or s["mk"][2] is None else s["edge"] + s["mk"][2] - mk_bps
+    rows += [
+        ("Fees at normal tier", lambda s: f"${s['fees_n']:,.2f}"),
+        ("Net P&L at normal fees", lambda s: f"${s['net_n']:,.2f}"),
+        ("  per $1,000 traded", lambda s: f"${(s['net_n'] / s['vol'] * 1000 if s['vol'] else 0):,.3f}"),
+    ]
     for name, fn in rows:
         print(f"{name:{w}}{fn(sa):>24}{fn(sb):>24}")
 
@@ -164,6 +197,22 @@ def main():
         pa, pb = sa["pairs"].get(p, (0, None, None)), sb["pairs"].get(p, (0, None, None))
         diff = None if pa[2] is None or pb[2] is None else pa[2] - pb[2]
         print(f"{p:8}{pa[0]:>9}{f(pa[2], '+.1f'):>9}{pb[0]:>9}{f(pb[2], '+.1f'):>9}{f(diff, '+.1f'):>13}")
+
+    print(f"\nWould it make money at normal fees (maker {mk_bps:g} bps, taker {tk_bps:g} bps)?")
+    for label, s in ((a.label_a, sa), (a.label_b, sb)):
+        name = f"Desk {label.split()[0]}"
+        if s["quotes"] < MIN_FILLS:
+            print(f"  {name}: not enough data yet ({s['quotes']} of {MIN_FILLS} quote fills).")
+            continue
+        keep = s["keep_n"]
+        if s["net_n"] > 0 and keep is not None and keep > 0:
+            v = "YES so far"
+        elif s["net_n"] <= 0 and (keep is None or keep <= 0):
+            v = "NO"
+        else:
+            v = "UNCLEAR"
+        print(f"  {name}: {v}. Net ${s['net_n']:,.2f} over {s['hours']:.1f} h at normal fees; each quote fill "
+              f"keeps {f(keep, '+.1f')} bps after the 5 s move and the maker fee.")
 
     print("\nVerdict:")
     if min(sa["quotes"], sb["quotes"]) < MIN_FILLS:
